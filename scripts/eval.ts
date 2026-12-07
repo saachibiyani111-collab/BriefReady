@@ -4,7 +4,7 @@
  * been recorded in src/eval/live-run.json, for that run too.
  */
 import { CASES, TYPE_NAMES, type CaseType } from '../src/eval/cases';
-import { scoreBaseline, scoreRun, threeNumbers, type CaseScore, type RecordedRun } from '../src/eval/score';
+import { modelsOf, sameTotals, scoreBaseline, scoreRun, threeNumbers, type CaseScore, type RecordedRun } from '../src/eval/score';
 import recorded from '../src/eval/live-run.json';
 
 function show(title: string, scores: CaseScore[], numbers: ReturnType<typeof threeNumbers>) {
@@ -27,11 +27,17 @@ function show(title: string, scores: CaseScore[], numbers: ReturnType<typeof thr
 
 console.log(`${CASES.length} requests`);
 const base = scoreBaseline();
-show('Keyword rules only (no AI)', base.scores, threeNumbers(base.totals));
+show('Keyword pointers through the same six checks (no AI)', base.scores, threeNumbers(base.totals));
 const run = recorded as RecordedRun | null;
 if (run) {
   const live = scoreRun(run);
-  show(`Live AI, recorded ${run.ranAt} (${run.model})`, live.scores, threeNumbers(live.totals));
+  if (run.first && !sameTotals(run.first, live.totals)) {
+    console.log(`\n=== Live AI, as first recorded ${run.ranAt} (${modelsOf(run)}) ===`);
+    for (const n of threeNumbers(run.first)) console.log(`  ${n.label.padEnd(24)} ${n.value.padStart(6)}   (${n.detail})`);
+    show('Live AI, same answers, rules as they are now', live.scores, threeNumbers(live.totals));
+  } else {
+    show(`Live AI, recorded ${run.ranAt} (${modelsOf(run)})`, live.scores, threeNumbers(live.totals));
+  }
   if (live.skipped.length) console.log(`  not answered by the AI: ${live.skipped.join(', ')}`);
 } else {
   console.log('\nNo live AI run recorded yet (src/eval/live-run.json is empty).');
