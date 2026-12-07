@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CASES, TYPE_NAMES, type CaseType } from './cases';
-import { scoreBaseline, scoreCase, scoreRun, threeNumbers, type RecordedRun } from './score';
+import { checksum, modelsOf, runChecks, sameTotals, scoreBaseline, scoreCase, scoreRun, threeNumbers, type RecordedRun } from './score';
 import { DECISION_IDS } from '../core/catalog';
 import recorded from './live-run.json';
 
@@ -49,5 +49,41 @@ describe('the test set', () => {
     if (!run) return;
     const { scores, skipped } = scoreRun(run);
     expect(scores.length + skipped.length).toBe(30);
+  });
+  it('gives a recorded run a checksum that any other program can repeat', () => {
+    // FNV-1a, 32 bits, over UTF-8 bytes: these are the published test values.
+    expect(checksum('')).toBe('811c9dc5');
+    expect(checksum('a')).toBe('e40c292c');
+    expect(checksum('foobar')).toBe('bf9cf968');
+    const run: RecordedRun = {
+      ranAt: '2026-12-08T00:00:00.000Z',
+      model: 'test',
+      cases: [
+        { id: 'A1', ok: true, pointers: [{ decision: 'what', heading: 'deliverables', quote: 'a “smart” website for ₹25,000' }] },
+        { id: 'A2', ok: false, pointers: [], error: 'The AI took too long to answer.' },
+      ],
+    };
+    const lines = runChecks(run).split('\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe(`run ${JSON.stringify(run).length} ${checksum(JSON.stringify(run))}`);
+    expect(lines[1].startsWith('A1 ')).toBe(true);
+    expect(lines[2].startsWith('A2 ')).toBe(true);
+  });
+  it('keeps the first recorded numbers apart from a later re-score, and says which models answered', () => {
+    const base = scoreBaseline();
+    expect(sameTotals(base.totals, { ...base.totals })).toBe(true);
+    expect(sameTotals(base.totals, { ...base.totals, wrong: base.totals.wrong + 1 })).toBe(false);
+    const run: RecordedRun = {
+      ranAt: '2026-12-08T00:00:00.000Z',
+      model: 'model-b',
+      cases: [
+        { id: 'A1', ok: true, pointers: [], model: 'model-a' },
+        { id: 'A2', ok: true, pointers: [], model: 'model-a' },
+        { id: 'A3', ok: true, pointers: [], model: 'model-b' },
+        { id: 'A4', ok: false, pointers: [], error: 'x' },
+      ],
+    };
+    expect(modelsOf(run)).toBe('model-a (2), model-b (1)');
+    expect(modelsOf({ ...run, cases: run.cases.slice(0, 2) })).toBe('model-a');
   });
 });

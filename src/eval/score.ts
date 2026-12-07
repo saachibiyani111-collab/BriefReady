@@ -13,12 +13,19 @@ export interface RecordedCase {
   ok: boolean;
   pointers: Pointer[];
   error?: string;
+  /** Which model answered this request. The server may fall back to another model when one has no allowance left. */
+  model?: string;
 }
 
 export interface RecordedRun {
   ranAt: string;
   model: string;
   cases: RecordedCase[];
+  /**
+   * The counts as they stood when the run was recorded. They are frozen: if a word rule is fixed later,
+   * the re-scored numbers are shown as a second row beside these, never in place of them.
+   */
+  first?: Totals;
 }
 
 export interface CaseScore {
@@ -128,4 +135,43 @@ export function threeNumbers(t: Totals): { label: string; value: string; detail:
     { label: 'Clear detail held back', value: pct(t.heldBack, t.settled), detail: `${t.heldBack} of ${t.settled} settled decisions` },
     { label: 'Vague wording caught', value: pct(t.vagueCaught, t.vagueTotal), detail: `${t.vagueCaught} of ${t.vagueTotal} vague phrases` },
   ];
+}
+
+/** A short checksum (FNV-1a, 32 bits, over UTF-8 bytes). Used to show that a saved run is exactly what the AI returned. */
+export function checksum(text: string): string {
+  let h = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(text)) {
+    h ^= byte;
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+/** One line per request: id, length, checksum of that request's recorded answer. The first line covers the whole run. */
+export function runChecks(run: RecordedRun): string {
+  const whole = JSON.stringify(run);
+  const lines = [`run ${whole.length} ${checksum(whole)}`];
+  for (const c of run.cases) {
+    const one = JSON.stringify(c);
+    lines.push(`${c.id} ${one.length} ${checksum(one)}`);
+  }
+  return lines.join('\n');
+}
+
+const TOTAL_KEYS: (keyof Totals)[] = ['cases', 'confirmed', 'wrong', 'settled', 'heldBack', 'vagueTotal', 'vagueCaught', 'blocked'];
+
+/** True when two sets of counts are the same, number for number. */
+export const sameTotals = (a: Totals, b: Totals): boolean => TOTAL_KEYS.every((k) => a[k] === b[k]);
+
+/** Which models answered, with how many requests each: "gemini-x (28), gemini-y (2)". */
+export function modelsOf(run: RecordedRun): string {
+  const count = new Map<string, number>();
+  for (const c of run.cases) {
+    if (!c.ok) continue;
+    const name = c.model || run.model || 'unknown model';
+    count.set(name, (count.get(name) ?? 0) + 1);
+  }
+  const list = [...count.entries()];
+  if (list.length === 0) return 'no model';
+  return list.length === 1 ? list[0][0] : list.map(([name, n]) => `${name} (${n})`).join(', ');
 }
