@@ -5,8 +5,15 @@
 export const MAX_CHARS = 6000;
 
 export type PointResult =
-  | { ok: true; pointers: unknown; model: string }
-  | { ok: false; reason: string };
+  | { ok: true; pointers: unknown; model: string; ms: number }
+  | { ok: false; reason: string; code: string };
+
+/**
+ * What the header shows about the AI step. "unknown" shows nothing.
+ * "ready" = a key is set but no call has been made yet; "on" = a real call has just succeeded;
+ * "limit" = the free allowance is used up for the moment; "trouble" = the last call failed another way.
+ */
+export type AiState = 'unknown' | 'ready' | 'on' | 'limit' | 'off' | 'trouble';
 
 const REASONS: Record<string, string> = {
   'no-key': 'The AI key is not set on this server.',
@@ -20,9 +27,18 @@ const REASONS: Record<string, string> = {
   offline: 'This page could not reach its server.',
 };
 
+interface Answer {
+  pointers?: unknown;
+  model?: string;
+  error?: string;
+  /** Codes only, passed on from the AI service when it failed. Never message text. */
+  upstream?: { status?: number; code?: string };
+}
+
 export async function pointWithAI(masked: string, fetchImpl: typeof fetch = fetch): Promise<PointResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 28_000);
+  const started = Date.now();
   try {
     const response = await fetchImpl('/api/point', {
       method: 'POST',
@@ -30,21 +46,35 @@ export async function pointWithAI(masked: string, fetchImpl: typeof fetch = fetc
       body: JSON.stringify({ text: masked }),
       signal: controller.signal,
     });
-    let data: { pointers?: unknown; model?: string; error?: string } | null = null;
+    let data: Answer | null = null;
     try {
       data = await response.json();
     } catch {
       data = null;
     }
     if (response.ok && data && Array.isArray(data.pointers)) {
-      return { ok: true, pointers: data.pointers, model: data.model ?? 'AI' };
+      return { ok: true, pointers: data.pointers, model: data.model ?? 'AI', ms: Date.now() - started };
     }
-    return { ok: false, reason: REASONS[data?.error ?? ''] ?? REASONS.upstream };
+    const code = data?.error && REASONS[data.error] ? data.error : 'upstream';
+    const up = data?.upstream;
+    const service = up && typeof up.status === 'number' ? ` (service code ${up.status}${up.code ? ` ${up.code}` : ''})` : '';
+    return { ok: false, reason: REASONS[code] + service, code };
   } catch (err) {
     const aborted = err instanceof Error && err.name === 'AbortError';
-    return { ok: false, reason: aborted ? REASONS.timeout : REASONS.offline };
+    return { ok: false, reason: aborted ? REASONS.timeout : REASONS.offline, code: aborted ? 'timeout' : 'offline' };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** Ask the server one thing: is an AI key set? The answer is yes or no, nothing about the key. */
+export async function aiStatus(fetchImpl: typeof fetch = fetch): Promise<AiState> {
+  try {
+    const response = await fetchImpl('/api/point', { method: 'GET' });
+    const data: { ready?: unknown } | null = await response.json();
+    return data && typeof data.ready === 'boolean' ? (data.ready ? 'ready' : 'off') : 'unknown';
+  } catch {
+    return 'unknown';
   }
 }
 

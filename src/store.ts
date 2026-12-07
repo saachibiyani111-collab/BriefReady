@@ -13,6 +13,8 @@ export interface Session {
   mode: Mode;
   /** The model that answered, when the AI step ran. */
   model?: string;
+  /** How long the AI call took, in milliseconds. */
+  ms?: number;
   /** Why the AI step did not run (rules-only mode). */
   aiNote?: string;
   /** Which sample this is, when it came from a sample button. */

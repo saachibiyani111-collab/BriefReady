@@ -47,7 +47,7 @@ describe('api/point', () => {
 
   it('refuses anything that is not a POST, and says so when the key is missing', async () => {
     const a = fakeRes();
-    await handler({ method: 'GET', headers: {} }, a);
+    await handler({ method: 'PUT', headers: {} }, a);
     expect(a.statusCode).toBe(405);
     delete process.env.GEMINI_API_KEY;
     const b = fakeRes();
@@ -112,13 +112,14 @@ describe('api/point', () => {
     const a = fakeRes();
     await handler(post('Hello there'), a);
     expect(a.statusCode).toBe(429);
-    expect(a.body).toEqual({ error: 'rate' });
+    expect(a.body.error).toBe('rate');
+    expect(a.body.upstream.status).toBe(429);
     fetchMock.mockReset();
     fetchMock.mockImplementation(async () => modelSays('Sorry, I cannot help with that.'));
     const b = fakeRes();
     await handler(post('Hello there'), b);
     expect(b.statusCode).toBe(502);
-    expect(b.body).toEqual({ error: 'bad-output' });
+    expect(b.body.error).toBe('bad-output');
   });
 
   it('tries the key as a bearer token when the header is refused, and remembers what worked', async () => {
@@ -142,7 +143,65 @@ describe('api/point', () => {
     const res = fakeRes();
     await handler(post('Hello there'), res);
     expect(res.statusCode).toBe(503);
-    expect(res.body).toEqual({ error: 'bad-key' });
+    expect(res.body.error).toBe('bad-key');
+    expect(res.body.upstream.status).toBe(403);
+  });
+
+  it('stops at once when the service says the key itself is not valid', async () => {
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } }),
+          { status: 400 },
+        ),
+    );
+    const res = fakeRes();
+    await handler(post('Hello there'), res);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(res.statusCode).toBe(503);
+    expect(res.body.error).toBe('bad-key');
+    expect(res.body.upstream.code).toBe('INVALID_ARGUMENT');
+  });
+
+  it('answers a status request with yes or no, and nothing about the key', async () => {
+    const yes = fakeRes();
+    await handler({ method: 'GET', headers: {} }, yes);
+    expect(yes.statusCode).toBe(200);
+    expect(yes.body).toEqual({ ready: true });
+    delete process.env.GEMINI_API_KEY;
+    const no = fakeRes();
+    await handler({ method: 'GET', headers: {} }, no);
+    expect(no.body).toEqual({ ready: false });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('skips the working notes a model may send before its answer', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'Let me think {about] this', thought: true }, { text: '{"pointers":[{"decision":"what","heading":"deliverables","quote":"a website"}]}' }] } }],
+        }),
+        { status: 200 },
+      ),
+    );
+    const res = fakeRes();
+    await handler(post('We need a website.'), res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.pointers).toHaveLength(1);
+  });
+
+  it('passes on a status code when the AI service fails, never its message or the key', async () => {
+    fetchMock.mockImplementation(
+      async () => new Response(JSON.stringify({ error: { message: 'Internal failure for caller test-key in project 123456789', status: 'INTERNAL' } }), { status: 500 }),
+    );
+    const res = fakeRes();
+    await handler(post('Hello there'), res);
+    expect(res.statusCode).toBe(502);
+    expect(res.body.upstream.code).toBe('INTERNAL');
+    const sent = JSON.stringify(res.body);
+    expect(sent).not.toContain('test-key');
+    expect(sent).not.toContain('Internal failure');
+    expect(sent).not.toContain('123456789');
   });
 
   it('answers 400, not a crash, when the request body is broken JSON', async () => {
