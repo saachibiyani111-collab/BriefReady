@@ -226,8 +226,11 @@ npm run eval         # prints the three numbers
 
 | Run | Wrong Confirmed | Clear detail held back | Vague wording caught |
 |-----|-----------------|------------------------|----------------------|
-| Live AI | _not recorded yet_ | | |
+| Live AI (gemini-3.5-flash-lite, 30 of 30) | 3.7% (3 of 81) | 3.7% (3 of 81) | 96.2% (51 of 53) |
 | Keyword pointers through the same six checks (no AI) | 1.4% (1 of 71) | 13.6% (11 of 81) | 73.6% (39 of 53) |
+
+Recorded 2026-12-07. The live AI run used `gemini-3.5-flash-lite` for all 30 requests. 0 blocked
+claims (phrases the AI pointed at that were not in the message). See `src/eval/live-run.json`.
 
 The second row answers a narrow question: how far do the six checks get when they are fed plain keyword
 pointers instead of the AI's? It is not what a user sees without the AI. In the product, rules-only mode
@@ -306,8 +309,6 @@ rules-only mode.
 
 ## What does not work yet
 
-- The 30-request test set is built and scored for keyword rules only. The live AI run on it has not
-  been recorded yet.
 - No tests with outside users yet.
 - The word rules are English only. A Hinglish or Hindi message is detected and nothing is confirmed
   automatically; it is not actually understood.
