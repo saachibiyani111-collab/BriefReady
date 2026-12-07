@@ -4,12 +4,13 @@ import { analyze, sanitisePointers } from './core/analyze';
 import { localPointers } from './core/localPointer';
 import { findPrivateSpans, maskText } from './core/guards';
 import type { Sample } from './core/samples';
-import { pointWithAI } from './api';
+import { aiStatus, pointWithAI, type AiState } from './api';
 import { loadSessions, newSession, saveSessions, upsert, type Session } from './store';
 import { REPO_URL, TEAM } from './config';
 import { Start } from './components/Start';
 import { Review } from './components/Review';
 import { Tests } from './components/Tests';
+import { AiBadge, Logo } from './components/bits';
 
 export default function App() {
   const [saved, setSaved] = useState<Session[]>(() => loadSessions());
@@ -17,6 +18,17 @@ export default function App() {
   const [draft, setDraft] = useState('');
   const [hidden, setHidden] = useState<Span[]>([]);
   const [busy, setBusy] = useState(false);
+  // Is the live AI there? Asked once on load, then kept up to date by what each real call returns.
+  const [ai, setAi] = useState<{ state: AiState; model?: string }>({ state: 'unknown' });
+  useEffect(() => {
+    let alive = true;
+    aiStatus().then((state) => {
+      if (alive) setAi((prev) => (prev.state === 'unknown' ? { state } : prev));
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
   // The test set lives at #tests. No router: one hash, one extra screen.
   const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {
@@ -66,11 +78,12 @@ export default function App() {
     const masked = maskText(text, [...findPrivateSpans(text), ...hiddenSpans.map((h) => ({ ...h, kind: 'hidden' as const }))]);
     const result = await pointWithAI(masked);
     if (result.ok) {
-      setSession(newSession(text, hiddenSpans, sanitisePointers(result.pointers), 'ai', { model: result.model, ...keep }));
-    } else if (from?.mode === 'sample') {
-      setSession({ ...from, aiNote: result.reason });
+      setAi({ state: 'on', model: result.model });
+      setSession(newSession(text, hiddenSpans, sanitisePointers(result.pointers), 'ai', { model: result.model, ms: result.ms, ...keep }));
     } else {
-      setSession(newSession(text, hiddenSpans, localPointers(text), 'rules', { aiNote: result.reason, ...keep }));
+      setAi({ state: result.code === 'no-key' ? 'off' : result.code === 'rate' ? 'limit' : 'trouble' });
+      if (from?.mode === 'sample') setSession({ ...from, aiNote: result.reason });
+      else setSession(newSession(text, hiddenSpans, localPointers(text), 'rules', { aiNote: result.reason, ...keep }));
     }
     setBusy(false);
     window.scrollTo?.({ top: 0 });
@@ -97,15 +110,19 @@ export default function App() {
           }}
           aria-label="BriefReady: back to the start"
         >
-          <span className="logo" aria-hidden="true">
-            B
-          </span>
+          <Logo />
           <span className="brand-name">BriefReady</span>
         </button>
         <span className="motto">No quote, no claim.</span>
-        <a className="top-link" href="#tests">
-          Test set and results
-        </a>
+        <nav className="top-nav" aria-label="Site">
+          <AiBadge state={ai.state} model={ai.model} />
+          <a className="top-link" href="#tests">
+            Test set and results
+          </a>
+          <a className="top-link" href={REPO_URL} target="_blank" rel="noreferrer">
+            Source code
+          </a>
+        </nav>
       </header>
 
       {onTests ? (
@@ -155,17 +172,18 @@ export default function App() {
 
       <footer className="bottom">
         <p>
-          BriefReady by {TEAM} for CodeAstra India 2026. The AI only points at words; code checks every pointer; you decide.
-          {REPO_URL && (
-            <>
-              {' '}
-              <a href={REPO_URL} target="_blank" rel="noreferrer">
-                Source code
-              </a>
-            </>
-          )}
+          <b>BriefReady</b> by {TEAM} for CodeAstra India 2026. The AI only points at words; code checks every pointer; you decide.
         </p>
         <p>The verdict is advice. Nothing is locked, and nothing you paste is stored on a server.</p>
+        <p className="bottom-links">
+          <a href={REPO_URL} target="_blank" rel="noreferrer">
+            Source code
+          </a>
+          <a href="#tests">Test set and results</a>
+          <a href={`${REPO_URL}#how-ai-was-used-to-build-this`} target="_blank" rel="noreferrer">
+            How AI was used to build this
+          </a>
+        </p>
       </footer>
     </div>
   );
