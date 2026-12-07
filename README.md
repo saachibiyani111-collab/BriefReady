@@ -9,28 +9,35 @@ back, and you can edit everything and copy it.
 
 Built by **TEAM ACE** for CodeAstra India 2026 (problem statement: BriefReady).
 
-- Live site: _add your Vercel link here_
-- Project PDF: _add your Google Drive link here_
+- Live site: https://brief-ready-cyan.vercel.app (no sign-in)
+- Source code: https://github.com/saachibiyani111-collab/BriefReady
+
+![The result screen: a verdict with a ten-block meter, the client's message with highlights on the left, and the brief on the right](docs/result.png)
 
 ---
 
 ## Try it in one minute
 
-1. Open the live site. No sign-in.
+1. Open the live site. No sign-in. The start page already shows one real request marked up: the sentence
+   from the problem statement, "Build a modern website quickly". The top right says whether the live AI is ready.
 2. Click the sample **Bakery message**. You get a verdict at once:
-   _"Not ready: 4 things to settle before you give a price"_ and _"2 of 10 confirmed · 3 unclear · 5 missing"_.
+   _"Not ready: 4 things to settle before you give a price"_, with a ten-block meter:
+   2 confirmed, 3 unclear, 5 missing. Each block is a link to its decision.
 3. Click any highlight in the original message to see why it has its label.
-4. Scroll to **Check summary**. One claim ("online payment") was pointed at but is not in the message, so it
+4. Open **Check summary**. One claim ("online payment") was pointed at but is not in the message, so it
    was **blocked** and is used nowhere.
-5. Select any words in the original message and link them to a decision yourself. Or type a detail of your
-   own: it is marked **You added (not confirmed)** and a question is written to confirm it with the client.
-6. Tick the questions you want and press **Questions for WhatsApp**. The message is on your clipboard.
+5. Select any words in the original message and link them to a decision yourself. Or press
+   **Add a detail yourself**: it is marked **You added (not confirmed)** and a question is written to
+   confirm it with the client.
+6. Tick the questions you want and press **WhatsApp message** in the bar. The message is on your clipboard.
 
 Then paste any request of your own and press **Check this request** to run the live AI step. The banner
-on the result says "Checked with the live AI" and names the model. If the AI cannot be reached, the banner
-says so and the word rules still run.
+on the result says "Checked with the live AI", names the model and the time taken, and counts the phrases
+it pointed at, found and blocked. If the AI cannot be reached, the banner says so and the word rules still run.
 
 The link **Test set and results** (top right) shows the 30 labelled requests and the three numbers.
+
+![The start screen: a paste box on the left, and one real request marked up by the engine on the right](docs/start.png)
 
 ---
 
@@ -39,7 +46,9 @@ The link **Test set and results** (top right) shows the 30 labelled requests and
 - Paste a request and get a draft brief with every decision marked Confirmed, Unclear or Missing.
 - The original request stays on screen, unchanged, with every quoted phrase highlighted.
 - Clicking a highlight shows the whole sentence and the reason for the label.
-- A verdict on top: Not ready, Ready to give a price, or Ready to start, with a count of labels.
+- A verdict on top: Not ready, Ready to give a price, or Ready to start, with a ten-block meter that shows
+  the split and links each block to its decision.
+- The header says whether the live AI is ready, on, out of allowance or not answering.
 - Six code checks decide every label (listed below). The AI decides none of them.
 - A claim whose words are not in the message is blocked and shown in a blocked-claim log.
 - A deliverables checklist where every line carries its source: Client said, To be confirmed, or You added.
@@ -135,6 +144,10 @@ Browser (React + TypeScript)                         Vercel serverless function
   same length, so a position in the masked text is the same position in the original. The real words are
   put back only in your browser.
 - **No database, no accounts.** Recent checks live in `localStorage`.
+- **The site says whether the AI is there.** The same function answers a status request with yes or no
+  (is a key set), and the header shows "ready". After that the header follows what real calls do: "on"
+  when one is answered, "allowance used up" or "not answering" when one fails. When the AI service fails,
+  the function passes on a status code only, never the service's message text.
 
 ### Files
 
@@ -160,6 +173,8 @@ Browser (React + TypeScript)                         Vercel serverless function
   `gemini-3.5-flash-lite`, temperature 0, JSON output with a schema of three string fields per pointer.
   The prompt has ten worked examples and is in `api/point.mjs`.
 - **Frontend:** React 18, TypeScript, Vite. Plain CSS, no UI library.
+- **Fonts:** Instrument Sans (interface) and Newsreader (the client's words), both under the SIL Open Font
+  License, bundled with the site through Fontsource. No request goes to a font server.
 - **Tests:** Vitest, Testing Library, jsdom.
 - **Hosting:** Vercel (static site plus one serverless function).
 - **Datasets and templates:** none. The word lists were written by hand.
@@ -185,8 +200,8 @@ Browser (React + TypeScript)                         Vercel serverless function
 npm test
 ```
 
-121 automated tests: 97 on the engine, 6 on the test set and its scoring, 12 on the server function (with the
-AI call replaced by a stand-in), 6 on the screen. They include the two worked examples from our Round 1 plan,
+133 automated tests: 97 on the engine, 8 on the test set and its scoring, 16 on the server function (with the
+AI call replaced by a stand-in), 12 on the screen. They include the two worked examples from our Round 1 plan,
 which must give exactly the numbers we promised ("1 of 10 confirmed · 2 unclear · 7 missing" and
 "2 of 10 confirmed · 3 unclear · 5 missing").
 
@@ -198,7 +213,7 @@ npm run build        # type-check, then production build
 ### The 30-request test set
 
 `src/eval/cases.ts` holds 30 client requests in five types (short and vague, long and messy, hedge-heavy,
-contradicts itself, clear and complete), six of each. Every request was labelled by hand before it was run:
+contradicts itself, clear and complete), six of each. Every request was labelled before it was run:
 which decisions the message really settles, and which phrases are vague. Three numbers come out of it:
 
 - **Wrong Confirmed:** decisions the tool confirmed that the message does not settle. The one that matters most.
@@ -212,14 +227,26 @@ npm run eval         # prints the three numbers
 | Run | Wrong Confirmed | Clear detail held back | Vague wording caught |
 |-----|-----------------|------------------------|----------------------|
 | Live AI | _not recorded yet_ | | |
-| Keyword rules only (no AI) | 1.4% (1 of 71) | 13.6% (11 of 81) | 73.6% (39 of 53) |
+| Keyword pointers through the same six checks (no AI) | 1.4% (1 of 71) | 13.6% (11 of 81) | 73.6% (39 of 53) |
+
+The second row answers a narrow question: how far do the six checks get when they are fed plain keyword
+pointers instead of the AI's? It is not what a user sees without the AI. In the product, rules-only mode
+confirms nothing by keyword alone: every such decision reads "Not checked".
 
 The same table, per request, is on the live site under "Test set and results". The AI's raw answers for the
-recorded run are kept in `src/eval/live-run.json`, so anyone can re-score it.
+recorded run are kept in `src/eval/live-run.json`, with the model that answered each request and a checksum
+per request, so anyone can re-score it. The counts are frozen in that file when the run is recorded. If a
+word rule is fixed after the run has been seen, the re-scored numbers appear as a second row beside the
+first ones, never in place of them.
 
-What these numbers are not: we wrote the requests ourselves and improved the word rules while writing them,
-so this is a check on known cases, not a forecast for unseen messages. One request (D4) holds a contradiction
-that only meaning shows and no word rule can see; it is the one wrong Confirmed, and we kept it in on purpose.
+What these numbers are not:
+
+- The requests and their labels were drafted with the AI assistant that helped build this project, not by
+  the tool being tested. There is one set of labels, not two independent ones.
+- The word rules were improved while the requests were being written. So this is a check on known cases,
+  not a forecast for unseen messages.
+- One request (D4) holds a contradiction that only meaning shows and no word rule can see. It is the one
+  wrong Confirmed in the keyword row, and we kept it in on purpose.
 
 ---
 
@@ -238,7 +265,7 @@ rules-only mode.
 
 1. Import this repository in Vercel. It detects Vite; keep the defaults.
 2. In Project Settings, Environment Variables, add `GEMINI_API_KEY` (from https://aistudio.google.com/apikey).
-3. Deploy. Optional: add `VITE_REPO_URL` to show a "Source code" link in the footer.
+3. Deploy. Optional: set `VITE_REPO_URL` if the "Source code" links should point at a different repository.
 
 ---
 
@@ -248,7 +275,7 @@ rules-only mode.
   rules-only mode works even when the server or the AI is down, there is one language to test, and the
   server shrinks to one small function. The checks themselves are the ones in the plan.
 - **Vitest instead of pytest**, because the engine is TypeScript. The plan promised at least 40 tests;
-  there are 121.
+  there are 133.
 - **A hedge now reaches as far as its comma, not the whole sentence.** "A website, maybe with a blog"
   hedges the blog, not the website. A hedge still reaches back when it stands alone ("a blog, maybe"),
   and conditions and put-offs still act on the whole clause. This removed false alarms in our tests
@@ -267,9 +294,13 @@ rules-only mode.
 - **A budget ceiling is a clear budget.** "Max 15,000" is how clients state a budget, so it is not treated
   as approximate. "Around 15,000" still is.
 - **Four samples instead of three.** We added the bakery message from our plan.
-- **Sample runs use saved pointers that we wrote**, including one claim that is deliberately not in the
-  message, so the blocked-claim log can be seen without an AI call. They are labelled as saved pointers
-  on screen.
+- **Sample runs use saved pointers that we wrote.** Three of the four include one claim that is
+  deliberately not in the message, so the blocked-claim log can be seen without an AI call. They are
+  labelled as saved pointers on screen.
+- **The screen was tightened after the first deployment.** It has its own fonts and colours, a start page
+  that shows one request marked up by the engine, and shorter rows for decisions the message says nothing
+  about. Three small things were added: the live AI status in the header, a ten-block meter in the verdict,
+  and the model, time and counts on a live result. The six checks and the labels they give did not change.
 
 ---
 
@@ -293,13 +324,16 @@ rules-only mode.
 
 ---
 
-## AI assistance
+## How AI was used to build this
 
 The rules of the hackathon ask us to say which AI tools we used.
 
 - **Claude (Anthropic)** is an AI coding assistant. Most of the code and the automated tests in this
-  repository were written with it, working from our Round 1 plan.
-- **Google Gemini** is the model used inside the product, for the pointing step only.
+  repository were written with it, working from our Round 1 plan. So were the 30 test requests and their
+  labels, and the first drafts of this README and the project PDF. The commits it wrote carry a
+  `Co-Authored-By: Claude` line.
+- **Google Gemini** is the model used inside the product, for the pointing step only. We also asked
+  Gemini to review the project as a strict judge and used its comments.
 
 ---
 
