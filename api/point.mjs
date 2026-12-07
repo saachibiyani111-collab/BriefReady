@@ -215,6 +215,15 @@ function allowed(ip, now = Date.now()) {
   return true;
 }
 
+/** True when the service's 400 answer is about the key, not about the request. */
+function keyRefused(data) {
+  const error = data?.error;
+  if (!error) return false;
+  const details = Array.isArray(error.details) ? error.details : [];
+  if (details.some((d) => typeof d?.reason === 'string' && /API_KEY/i.test(d.reason))) return true;
+  return typeof error.message === 'string' && /api key/i.test(error.message);
+}
+
 async function ask(model, key, text, variant, auth = 'header') {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12_000);
@@ -247,6 +256,11 @@ async function ask(model, key, text, variant, auth = 'header') {
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
+  if (req.method === 'GET') {
+    // Status only: is a key set on this server? Says nothing about the key itself.
+    res.status(200).json({ ready: Boolean(process.env.GEMINI_API_KEY) });
+    return;
+  }
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'method' });
     return;
@@ -289,9 +303,11 @@ export default async function handler(req, res) {
   const models = [...new Set([process.env.GEMINI_MODEL, ...DEFAULT_MODELS].filter(Boolean))];
   let lastError = 'upstream';
   let unreadable = 0;
+  /** The last answer from the AI service that was not a success: codes only, never message text. */
+  let upstream = null;
   const started = Date.now();
   try {
-    for (const model of models) {
+    outer: for (const model of models) {
       const order = workingVariant ? [workingVariant, ...VARIANTS.filter((v) => v !== workingVariant)] : VARIANTS;
       for (const variant of order) {
         if (Date.now() - started > 20_000) throw Object.assign(new Error('out of time'), { name: 'AbortError' });
@@ -300,6 +316,11 @@ export default async function handler(req, res) {
         if ((status === 401 || status === 403) && !workingAuth) {
           auth = 'bearer';
           ({ status, data } = await ask(model, key, text, variant, auth));
+        }
+        if (status !== 200) upstream = { status, code: typeof data?.error?.status === 'string' ? data.error.status : '', model, variant };
+        if (status === 400 && keyRefused(data)) {
+          lastError = 'bad-key';
+          break outer; // the service says the key itself is not valid: no other model or spelling will help
         }
         if (status === 400) {
           lastError = 'bad-request';
@@ -317,10 +338,14 @@ export default async function handler(req, res) {
           lastError = 'upstream';
           break;
         }
-        const written = (data?.candidates?.[0]?.content?.parts ?? []).map((p) => (typeof p?.text === 'string' ? p.text : '')).join('');
+        const written = (data?.candidates?.[0]?.content?.parts ?? [])
+          .filter((p) => !p?.thought) // a model may send its working notes as separate parts: they are not the answer
+          .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+          .join('');
         const pointers = parsePointers(written);
         if (!pointers) {
           lastError = 'bad-output';
+          upstream = { status, code: typeof data?.candidates?.[0]?.finishReason === 'string' ? data.candidates[0].finishReason : '', model, variant };
           if (++unreadable >= 2) break; // do not keep spending calls on answers that cannot be read
           continue;
         }
@@ -333,5 +358,7 @@ export default async function handler(req, res) {
   } catch (err) {
     lastError = err?.name === 'AbortError' ? 'timeout' : 'upstream';
   }
-  res.status(lastError === 'rate' ? 429 : lastError === 'timeout' ? 504 : lastError === 'bad-key' ? 503 : 502).json({ error: lastError });
+  res
+    .status(lastError === 'rate' ? 429 : lastError === 'timeout' ? 504 : lastError === 'bad-key' ? 503 : 502)
+    .json(upstream ? { error: lastError, upstream } : { error: lastError });
 }
