@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
 import { CASES, TYPE_NAMES, type CaseType } from '../eval/cases';
-import { pct, scoreBaseline, scoreRun, threeNumbers, type CaseScore, type RecordedCase, type RecordedRun, type Totals } from '../eval/score';
+import { modelsOf, pct, runChecks, sameTotals, scoreBaseline, scoreRun, threeNumbers, type CaseScore, type RecordedCase, type RecordedRun, type Totals } from '../eval/score';
 import recorded from '../eval/live-run.json';
 import { sanitisePointers } from '../core/analyze';
 import { findPrivateSpans, maskText } from '../core/guards';
 import { decisionName } from '../core/catalog';
 import type { DecisionId } from '../core/types';
-import { pointWithAI } from '../api';
+import { copyText, pointWithAI } from '../api';
 import { clip } from '../core/text';
 
 interface Props {
@@ -43,15 +43,59 @@ function NumbersRow({ title, sub, t }: { title: string; sub: string; t: Totals |
   );
 }
 
+const SLOTS = ['what', 'pages', 'features', 'content', 'deadline', 'done', 'budget', 'design', 'revisions', 'hosting', 'none'];
+const HEADS = ['deliverables', 'features', 'constraints', 'dates', 'responsibilities'];
+
+/**
+ * The same run in a short form, for carrying it off the page by hand: a pointer whose quote is in the
+ * request becomes "decision.heading.start.length". Anything else is written out in full on its own line.
+ * The checksums above prove that the long form rebuilt from this is exactly what the AI returned.
+ */
+function compactRun(run: RecordedRun): string {
+  const out = [`HEAD ${JSON.stringify({ ranAt: run.ranAt, model: run.model, first: run.first })}`];
+  for (const c of run.cases) {
+    const text = CASES.find((x) => x.id === c.id)?.text ?? '';
+    const full: unknown[] = [];
+    const codes = c.pointers.map((p) => {
+      const at = text.indexOf(p.quote);
+      const d = SLOTS.indexOf(p.decision);
+      const h = HEADS.indexOf(p.heading);
+      if (at >= 0 && d >= 0 && h >= 0 && p.quote.length > 0 && Object.keys(p).join() === 'decision,heading,quote') return [d, h, at, p.quote.length].join('.');
+      full.push(p);
+      return 'L';
+    });
+    out.push([c.id, c.ok ? 1 : 0, c.model ?? '', codes.join(';')].join('|'));
+    for (const p of full) out.push(`>${c.id} ${JSON.stringify(p)}`);
+    if (!c.ok) out.push(`!${c.id} ${JSON.stringify(c.error ?? '')}`);
+  }
+  return out.join('\n');
+}
+
+/** A run that has just been made is kept in this browser until it is saved in the repository. */
+const RUN_KEY = 'briefready.liverun.v1';
+function keptRun(): RecordedRun | null {
+  try {
+    const raw = window.localStorage.getItem(RUN_KEY);
+    const run = raw ? (JSON.parse(raw) as RecordedRun) : null;
+    return run && Array.isArray(run.cases) ? run : null;
+  } catch {
+    return null;
+  }
+}
+
 export function Tests({ canRun, onOpen, onBack }: Props) {
-  const [run, setRun] = useState<RecordedRun | null>(recorded as RecordedRun | null);
+  const [fresh, setFresh] = useState<RecordedRun | null>(() => (canRun ? keptRun() : null));
+  const [run, setRun] = useState<RecordedRun | null>(() => fresh ?? (recorded as RecordedRun | null));
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('');
+  const [copied, setCopied] = useState(false);
   const baseline = useMemo(() => scoreBaseline(), []);
   const live = useMemo(() => (run ? scoreRun(run) : null), [run]);
   const shown: CaseScore[] = live ? live.scores : baseline.scores;
+  // If a rule was fixed after the run was recorded, the first numbers stay and the new ones get their own row.
+  const rescored = Boolean(run?.first && live && !sameTotals(run.first, live.totals));
 
-  /** One request every 5.5 seconds, so the shared free AI allowance and the per-visitor limit are respected. */
+  /** One request every 7 seconds, so the shared free AI allowance and the per-visitor limit are respected. */
   const runAll = async () => {
     setBusy(true);
     const cases: RecordedCase[] = [];
@@ -67,13 +111,22 @@ export function Tests({ canRun, onOpen, onBack }: Props) {
       }
       if (result.ok) {
         model = result.model;
-        cases.push({ id: c.id, ok: true, pointers: sanitisePointers(result.pointers) });
+        cases.push({ id: c.id, ok: true, pointers: sanitisePointers(result.pointers), model: result.model });
       } else {
         cases.push({ id: c.id, ok: false, pointers: [], error: result.reason });
       }
-      if (i < CASES.length - 1) await sleep(5_500);
+      if (i < CASES.length - 1) await sleep(7_000);
     }
-    setRun({ ranAt: new Date().toISOString(), model, cases });
+    const made: RecordedRun = { ranAt: new Date().toISOString(), model, cases };
+    // Freeze the counts as the rules stand right now. A later rule fix can add a second row, never change this one.
+    made.first = scoreRun(made).totals;
+    try {
+      window.localStorage.setItem(RUN_KEY, JSON.stringify(made));
+    } catch {
+      /* storage can be full or switched off: the run is still on screen */
+    }
+    setFresh(made);
+    setRun(made);
     setProgress('done');
     setBusy(false);
   };
@@ -84,12 +137,12 @@ export function Tests({ canRun, onOpen, onBack }: Props) {
         <header className="card-head">
           <h1 className="h1">Test set: 30 requests, three numbers</h1>
           <button type="button" className="ghost" onClick={onBack}>
-            {'←'} Back to the checker
+            Back to the checker
           </button>
         </header>
         <p className="lead">
-          We wrote 30 client requests in five types, six of each, and labelled every one by hand before running it: which decisions the
-          message really settles, and which phrases are vague, hedged, put off or tied to a relative date. Then we count three things.
+          We wrote 30 client requests in five types, six of each, and labelled every one before running it: which decisions the message
+          really settles, and which phrases are vague, hedged, put off or tied to a relative date. Then we count three things.
         </p>
         <ul className="plain">
           <li>
@@ -117,11 +170,18 @@ export function Tests({ canRun, onOpen, onBack }: Props) {
             </thead>
             <tbody>
               <NumbersRow
-                title="Live AI"
-                sub={run ? `Recorded ${run.ranAt.slice(0, 10)} with ${run.model}${live && live.skipped.length ? `; ${live.skipped.length} not answered` : ''}` : 'One call per request, then the six checks'}
-                t={live ? live.totals : null}
+                title={rescored ? 'Live AI, as first recorded' : 'Live AI'}
+                sub={run ? `Recorded ${run.ranAt.slice(0, 10)} with ${modelsOf(run)}${live && live.skipped.length ? `; ${live.skipped.length} not answered` : ''}` : 'One call per request, then the six checks'}
+                t={run ? (run.first ?? live?.totals ?? null) : null}
               />
-              <NumbersRow title="Keyword rules only" sub="No AI at all: what rules-only mode can find by itself" t={baseline.totals} />
+              {rescored && live && (
+                <NumbersRow title="Live AI, same answers, rules as they are now" sub="Re-scored after rule fixes made once the first run was seen. The fixes are listed in the README." t={live.totals} />
+              )}
+              <NumbersRow
+                title="Keyword pointers, no AI"
+                sub="The same six checks, fed by plain keyword pointers instead of the AI. In the product itself, rules-only mode confirms nothing by keyword alone."
+                t={baseline.totals}
+              />
             </tbody>
           </table>
         </div>
@@ -132,7 +192,11 @@ export function Tests({ canRun, onOpen, onBack }: Props) {
 
         <h2 className="sub">What these numbers are, and what they are not</h2>
         <ul className="plain">
-          <li>We wrote the requests ourselves and improved the word rules while writing them. So this is a check on known cases, not a forecast for messages nobody has seen.</li>
+          <li>
+            The requests and their labels were drafted with the AI assistant that helped build this project, not by the tool being tested,
+            and there is one set of labels, not two independent ones. The word rules were improved while the requests were being written.
+            So this is a check on known cases, not a forecast for messages nobody has seen.
+          </li>
           <li>
             {run ? 'The recorded AI answers are saved' : 'When a live run is recorded, the AI answers are saved'} in the repository
             (src/eval/live-run.json). Anyone can re-score them with <code>npm run eval</code>.
@@ -144,19 +208,41 @@ export function Tests({ canRun, onOpen, onBack }: Props) {
       {canRun && (
         <section className="card">
           <h2>Run all 30 through the live AI</h2>
-          <p className="muted">This makes 30 AI calls, one every 5.5 seconds (about 3 minutes). It is for recording a run, not for everyday use.</p>
+          <p className="muted">This makes 30 AI calls, one every 7 seconds (about 4 minutes). It is for recording a run, not for everyday use.</p>
           <div className="row">
             <button type="button" className="primary" onClick={runAll} disabled={busy}>
               {busy ? `Running… ${progress}` : 'Run the 30 requests now'}
             </button>
             {progress === 'done' && <span className="muted">Finished. The recorded run is below.</span>}
           </div>
-          {run && progress === 'done' && <pre className="sent" data-testid="run-json">{JSON.stringify(run)}</pre>}
+          {fresh && (
+            <>
+              <p className="muted">
+                Recorded {fresh.ranAt} with {fresh.model || 'no model'}: {fresh.cases.filter((c) => c.ok).length} of {fresh.cases.length} answered.
+                To publish it, save the text below as <code>src/eval/live-run.json</code>.
+              </p>
+              <div className="row">
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={async () => {
+                    setCopied(await copyText(JSON.stringify(fresh)));
+                    window.setTimeout(() => setCopied(false), 2500);
+                  }}
+                >
+                  {copied ? '✓ Copied' : 'Copy the recorded run'}
+                </button>
+              </div>
+              <pre className="sent" data-testid="run-check">{runChecks(fresh)}</pre>
+              <pre className="sent" data-testid="run-compact">{compactRun(fresh)}</pre>
+              <pre className="sent" data-testid="run-json">{JSON.stringify(fresh)}</pre>
+            </>
+          )}
         </section>
       )}
 
       <section className="card">
-        <h2>By type {live ? '(live AI)' : '(keyword rules only)'}</h2>
+        <h2>By type {live ? '(live AI, rules as they are now)' : '(keyword pointers, no AI)'}</h2>
         <div className="raw-wrap">
           <table className="raw">
             <thead>

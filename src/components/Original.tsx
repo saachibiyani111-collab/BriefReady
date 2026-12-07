@@ -194,7 +194,7 @@ export function Original({ analysis, hidden, active, onPick, onLink }: Props) {
         )}
       </ul>
 
-      <button type="button" className="linklike" onClick={() => setShowSent(!showSent)} aria-expanded={showSent}>
+      <button type="button" className="linklike sent-toggle" onClick={() => setShowSent(!showSent)} aria-expanded={showSent}>
         {showSent ? 'Hide' : 'Show'} exactly what {analysis.mode === 'ai' ? 'was' : 'would be'} sent to the AI
       </button>
       {showSent && <pre className="sent">{analysis.masked}</pre>}

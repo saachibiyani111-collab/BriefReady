@@ -6,7 +6,7 @@ import { clip } from '../core/text';
 import { sanitisePointers } from '../core/analyze';
 import { copyText } from '../api';
 import { newId, type Session } from '../store';
-import { ItemChip, StatusChip, Steps } from './bits';
+import { ItemChip, Meter, StatusChip } from './bits';
 import { Original } from './Original';
 
 type Patch = (s: Session) => Partial<Session>;
@@ -46,11 +46,15 @@ function ItemRow({
   const after = text.slice(item.end, item.sentence.end);
   const origin = item.origin === 'ai' && mode === 'sample' ? 'saved pointer' : item.suggestion ? 'found by keyword' : ORIGIN_NOTE[item.origin];
   return (
-    <div className={`item item-${item.ruledOut ? 'ruled' : item.label}${active ? ' active' : ''}`} id={`item-${item.id}`}>
+    <div
+      className={`item item-${item.ruledOut ? 'ruled' : item.suggestion && item.label === 'confirmed' ? 'suggest' : item.label}${active ? ' active' : ''}`}
+      id={`item-${item.id}`}
+    >
       <div className="item-top">
         <ItemChip item={item} />
-        <span className="tag">{HEADING_NAMES[item.heading]}</span>
-        <span className="origin">{origin}</span>
+        <span className="where">
+          {HEADING_NAMES[item.heading]}, {origin}
+        </span>
         <button type="button" className="linklike remove" onClick={onRemove} aria-label={`Remove the link to "${clip(item.quote, 40)}"`}>
           Remove
         </button>
@@ -65,7 +69,7 @@ function ItemRow({
         <ul className="reasons">
           {reasons.map((r, i) => (
             <li key={i}>
-              <span className="check-n">{r.check ? `Check ${r.check}` : 'Guard'}</span> {r.text}
+              <span className="check-n">{r.check ? `Check ${r.check}:` : 'Guard:'}</span> {r.text}
             </li>
           ))}
         </ul>
@@ -81,22 +85,14 @@ function ItemRow({
 
 /* ------------------------------------------------------------------ one decision */
 
-function AddDetail({ onAdd }: { onAdd: (text: string) => void }) {
-  const [open, setOpen] = useState(false);
+function AddDetail({ onAdd, onClose }: { onAdd: (text: string) => void; onClose: () => void }) {
   const [value, setValue] = useState('');
-  if (!open) {
-    return (
-      <button type="button" className="linklike" onClick={() => setOpen(true)}>
-        + Add a detail yourself
-      </button>
-    );
-  }
   const submit = () => {
     const t = value.trim();
     if (!t) return;
     onAdd(t);
     setValue('');
-    setOpen(false);
+    onClose();
   };
   return (
     <form
@@ -114,7 +110,7 @@ function AddDetail({ onAdd }: { onAdd: (text: string) => void }) {
         <button type="submit" className="primary small" disabled={!value.trim()}>
           Add
         </button>
-        <button type="button" className="ghost small" onClick={() => setOpen(false)}>
+        <button type="button" className="ghost small" onClick={onClose}>
           Cancel
         </button>
       </div>
@@ -134,17 +130,30 @@ function DecisionCard({
 }) {
   const info = DECISIONS[d.id];
   const asks = analysis.questions.filter((q) => q.decision === d.id && q.kind !== 'assumed');
+  // A decision the message says nothing about is one short row: its question, and a way to add a detail.
+  const short = d.status === 'missing' || (d.status === 'not-checked' && d.items.length === 0);
+  const [showWhy, setShowWhy] = useState(false);
+  const [adding, setAdding] = useState(false);
   return (
-    <section className={`decision decision-${d.status}`} aria-label={`${decisionName(d.id, analysis.kind)}: ${d.status}`}>
+    <section
+      className={`decision decision-${d.status}${short ? ' short' : ''}`}
+      id={`decision-${d.id}`}
+      aria-label={`${decisionName(d.id, analysis.kind)}: ${d.status}`}
+    >
       <header>
         <span className="num">{d.number}</span>
         <h4>{decisionName(d.id, analysis.kind)}</h4>
+        {!adding && (
+          <button type="button" className="linklike add-link" onClick={() => setAdding(true)}>
+            + Add a detail yourself
+          </button>
+        )}
         <StatusChip status={d.status} />
       </header>
 
       {d.conflict && (
         <p className="conflict">
-          <span className="check-n">Check 5</span> {d.conflict}
+          <span className="check-n">Check 5:</span> {d.conflict}
         </p>
       )}
       {d.items.map((item) => (
@@ -160,14 +169,16 @@ function DecisionCard({
         />
       ))}
       {d.note && <p className="note">{d.note}</p>}
-      {d.status === 'missing' && <p className="muted">Nothing in the message speaks to this.</p>}
-      {d.status === 'not-checked' && d.items.length === 0 && (
-        <p className="muted">Not checked, because the AI step did not run. Select words in the message to link them yourself.</p>
-      )}
-
       {d.status !== 'confirmed' && (
         <div className="ask">
-          {d.tier === 'price' && (
+          {short && (
+            <p className="nothing">
+              {d.status === 'missing'
+                ? 'Nothing in the message speaks to this.'
+                : 'Not checked, because the AI step did not run. Select words in the message to link them yourself.'}
+            </p>
+          )}
+          {d.tier === 'price' && (!short || showWhy) && (
             <p className="why">
               <b>Why it matters:</b> {info.why}
             </p>
@@ -177,6 +188,11 @@ function DecisionCard({
               <b>Ask:</b> {session.edits[q.id] ?? q.text}
             </p>
           ))}
+          {short && d.tier === 'price' && (
+            <button type="button" className="linklike why-toggle" onClick={() => setShowWhy(!showWhy)} aria-expanded={showWhy}>
+              {showWhy ? 'Hide why it matters' : 'Why it matters'}
+            </button>
+          )}
         </div>
       )}
 
@@ -193,7 +209,7 @@ function DecisionCard({
           <p className="added-text">{a.text}</p>
         </div>
       ))}
-      <AddDetail onAdd={(text) => update((s) => ({ added: [...s.added, { id: newId(), decision: d.id, text }] }))} />
+      {adding && <AddDetail onClose={() => setAdding(false)} onAdd={(text) => update((s) => ({ added: [...s.added, { id: newId(), decision: d.id, text }] }))} />}
     </section>
   );
 }
@@ -288,11 +304,11 @@ function Questions({
 /* ------------------------------------------------------------------ copy */
 
 type Tab = 'whatsapp' | 'email' | 'brief' | 'checklist';
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'whatsapp', label: 'Questions for WhatsApp' },
-  { id: 'email', label: 'Questions for email' },
-  { id: 'brief', label: 'Draft brief' },
-  { id: 'checklist', label: 'Deliverables checklist' },
+const TABS: { id: Tab; label: string; short: string }[] = [
+  { id: 'whatsapp', label: 'Questions for WhatsApp', short: 'WhatsApp message' },
+  { id: 'email', label: 'Questions for email', short: 'Email' },
+  { id: 'brief', label: 'Draft brief', short: 'Brief' },
+  { id: 'checklist', label: 'Deliverables checklist', short: 'Checklist' },
 ];
 
 function CopyPanel({
@@ -406,45 +422,23 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
 
   return (
     <main className="review">
-      <Steps at={4} />
-
       <section className={`verdict verdict-${analysis.verdict.level}`} aria-live="polite">
         <div className="verdict-main">
-          <span className="verdict-icon" aria-hidden="true">
-            {analysis.verdict.level === 'not-ready' ? '!' : '✓'}
-          </span>
-          <div>
-            <p className="verdict-head">{analysis.verdict.headline}</p>
-            <p className="verdict-sub">
-              <span className="counter">{analysis.counter}</span>
-            </p>
-            <p className="verdict-detail">{analysis.verdict.detail}</p>
-          </div>
+          <p className="verdict-head">{analysis.verdict.headline}</p>
+          <p className="verdict-detail">{analysis.verdict.detail}</p>
+          <Meter decisions={analysis.decisions} kind={analysis.kind} counter={analysis.counter} />
         </div>
         <div className="verdict-side">
           <button type="button" className="ghost" onClick={onBack}>
-            {'←'} Check another request
+            Check another request
           </button>
         </div>
       </section>
 
-      <nav className="quick" aria-label="Copy and jump">
-        <span className="quick-label">Copy in one tap:</span>
-        {TABS.map((t) => (
-          <button key={t.id} type="button" className="ghost small" onClick={() => copyNow(t.id)}>
-            {copied === t.id ? '✓ Copied' : t.label}
-          </button>
-        ))}
-        <span className="quick-jump">
-          Jump to: <a href="#brief">Brief</a> <a href="#checklist">Checklist</a> <a href="#questions">Questions</a> <a href="#copy">Edit and copy</a>{' '}
-          <a href="#summary">Check summary</a>
-        </span>
-      </nav>
-
       {session.mode === 'sample' && (
         <p className="banner banner-info">
-          <b>Sample run.</b> These pointers were saved in advance, so no AI call was made. One of them is not in the message on purpose:
-          see &ldquo;Blocked claims&rdquo; below.{' '}
+          <b>Sample run.</b> Saved pointers, no AI call.
+          {analysis.blocked.length > 0 && <> One of them is not in the message on purpose: see &ldquo;Blocked claims&rdquo; below.</>}{' '}
           <button type="button" className="linklike" onClick={onLive} disabled={busy}>
             {busy ? 'Asking the AI…' : 'Run this message through the live AI instead'}
           </button>
@@ -461,8 +455,11 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
         </p>
       )}
       {session.mode === 'ai' && (
-        <p className="banner banner-info">
-          <b>Checked with the live AI</b> ({session.model}). The AI only pointed at words. Every label below was decided by code.
+        <p className="banner banner-live">
+          <b>Checked with the live AI</b> ({session.model}
+          {typeof session.ms === 'number' ? `, ${(session.ms / 1000).toFixed(1)} seconds` : ''}). It pointed at {raw.length}{' '}
+          {raw.length === 1 ? 'phrase' : 'phrases'}; code found {raw.length - analysis.blocked.length} in the message and blocked{' '}
+          {analysis.blocked.length}. The AI only pointed at words. Every label below was decided by code.
         </p>
       )}
       {!analysis.english.ok && (
@@ -477,6 +474,28 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
           quoted from that sentence is held at Unclear.
         </p>
       )}
+
+      <nav className="bar" aria-label="Sections and copy">
+        <div className="bar-links">
+          <a href="#brief">Brief</a>
+          <a href="#checklist">
+            Checklist <span className="n">{rows.length}</span>
+          </a>
+          <a href="#questions">
+            Questions <span className="n">{analysis.questions.length}</span>
+          </a>
+          <a href="#copy">Edit and copy</a>
+          <a href="#summary">Check summary</a>
+        </div>
+        <div className="bar-copy">
+          <span className="bar-label">Copy in one tap</span>
+          {TABS.map((t) => (
+            <button key={t.id} type="button" className="ghost small" onClick={() => copyNow(t.id)} aria-label={`Copy: ${t.label}`} title={`Copy: ${t.label}`}>
+              {copied === t.id ? '✓ Copied' : t.short}
+            </button>
+          ))}
+        </div>
+      </nav>
 
       <div className="split">
         <div className="left">
