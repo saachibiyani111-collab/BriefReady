@@ -67,24 +67,31 @@ export function Lock() {
   );
 }
 
-const AI_TEXT: Record<Exclude<AiState, 'unknown'>, { label: string; title: string }> = {
+const RULES_ONLY = ': word rules only';
+const AI_TEXT: Record<Exclude<AiState, 'unknown'>, { label: string; more?: string; title: string }> = {
   ready: { label: 'Live AI is ready', title: 'An AI key is set on this server. The first request you check shows whether the AI answers.' },
   on: { label: 'Live AI is on', title: 'The last request was answered by the AI, then checked by code.' },
-  limit: { label: 'Live AI allowance is used up for now: word rules only', title: 'The free daily or per-minute allowance is used up. The word rules still run, and you can try again later.' },
-  off: { label: 'Live AI is off: word rules only', title: 'No AI key is set on this server. Samples still work, and the word rules still run.' },
-  trouble: { label: 'Live AI is not answering: word rules only', title: 'The last AI call failed. The word rules still run, and you can try again.' },
+  limit: { label: 'Live AI allowance is used up for now', more: RULES_ONLY, title: 'The free daily or per-minute allowance is used up. The word rules still run, and you can try again later.' },
+  off: { label: 'Live AI is off', more: RULES_ONLY, title: 'No AI key is set on this server. Samples still work, and the word rules still run.' },
+  trouble: { label: 'Live AI is not answering', more: RULES_ONLY, title: 'The last AI call failed. The word rules still run, and you can try again.' },
 };
 
-/** Says whether a pasted request will reach the AI. It follows what the last real call did, not only a setting. */
+/**
+ * Says whether a pasted request will reach the AI. It follows what the last real call did, not only a setting.
+ * The second half (the model name, or "word rules only") is left out on a phone, where the header has one line for it.
+ */
 export function AiBadge({ state, model }: { state: AiState; model?: string }) {
   if (state === 'unknown') return null;
   const t = AI_TEXT[state];
   const tone = state === 'ready' || state === 'on' ? 'ok' : 'warn';
+  const more = state === 'on' && model ? ` (${model})` : t.more;
   return (
     <span className={`ai ai-${tone} ai-${state}`} title={t.title} role="status">
       <span className="ai-dot" aria-hidden="true" />
-      {t.label}
-      {state === 'on' && model ? ` (${model})` : ''}
+      <span>
+        {t.label}
+        {more && <span className="ai-more">{more}</span>}
+      </span>
     </span>
   );
 }

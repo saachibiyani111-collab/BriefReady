@@ -202,6 +202,13 @@ export function Tests({ canRun, onOpen, onBack }: Props) {
             (src/eval/live-run.json). Anyone can re-score them with <code>npm run eval</code>.
           </li>
           <li>One request (D4) holds a contradiction that only meaning shows: &ldquo;No online payment needed&rdquo; against &ldquo;Add a Pay Now button&rdquo;. No word rule can see it. We kept it in on purpose.</li>
+          {live?.scores.some((s) => s.id === 'E4' && s.wrong.includes('revisions')) && (
+            <li>
+              In the recorded run the AI filed a real quote under the wrong decision (E4): &ldquo;3 concepts&rdquo;, the number of logo options, went
+              under Revisions. The checks prove the quoted words are in the message. They do not prove the words sit under the right decision,
+              which is why every quote is shown beside its label and one tap removes the link.
+            </li>
+          )}
         </ul>
       </section>
 
@@ -243,12 +250,12 @@ export function Tests({ canRun, onOpen, onBack }: Props) {
 
       <section className="card">
         <h2>By type {live ? '(live AI, rules as they are now)' : '(keyword pointers, no AI)'}</h2>
+        <p className="muted">{CASES.length / Object.keys(TYPE_NAMES).length} requests of each type.</p>
         <div className="raw-wrap">
-          <table className="raw">
+          <table className="raw by-type">
             <thead>
               <tr>
                 <th>Type</th>
-                <th>Requests</th>
                 <th>Wrong Confirmed</th>
                 <th>Clear detail held back</th>
                 <th>Vague wording caught</th>
@@ -262,7 +269,6 @@ export function Tests({ canRun, onOpen, onBack }: Props) {
                 return (
                   <tr key={type}>
                     <td>{TYPE_NAMES[type]}</td>
-                    <td>{group.length}</td>
                     <td>
                       {sum((s) => s.wrong.length)} of {sum((s) => s.confirmed.length)}
                     </td>
@@ -270,7 +276,8 @@ export function Tests({ canRun, onOpen, onBack }: Props) {
                       {sum((s) => s.heldBack.length)} of {settled}
                     </td>
                     <td>
-                      {sum((s) => s.vagueCaught)} of {sum((s) => s.vagueTotal)} ({pct(sum((s) => s.vagueCaught), sum((s) => s.vagueTotal))})
+                      {sum((s) => s.vagueCaught)} of {sum((s) => s.vagueTotal)}{' '}
+                      <span className="nowrap">({pct(sum((s) => s.vagueCaught), sum((s) => s.vagueTotal))})</span>
                     </td>
                   </tr>
                 );
@@ -292,17 +299,14 @@ export function Tests({ canRun, onOpen, onBack }: Props) {
                 <span className="case-id">{c.id}</span>
                 <span className="tag">{TYPE_NAMES[c.type]}</span>
                 <span className="case-text">{clip(c.text, 80)}</span>
-                {s ? (
-                  s.wrong.length ? (
-                    <span className="chip chip-missing">{s.wrong.length} wrong Confirmed</span>
-                  ) : clean ? (
-                    <span className="chip chip-confirmed">as labelled</span>
-                  ) : (
-                    <span className="chip chip-unclear">{s.heldBack.length ? `${s.heldBack.length} held back` : `${s.vagueMissed.length} vague missed`}</span>
-                  )
-                ) : (
-                  <span className="chip chip-not-checked">not answered</span>
-                )}
+                {/* Every kind of miss gets its own chip, so a row never looks cleaner than it is. */}
+                <span className="case-marks">
+                  {!s && <span className="chip chip-not-checked">not answered</span>}
+                  {clean && <span className="chip chip-confirmed">as labelled</span>}
+                  {s && s.wrong.length > 0 && <span className="chip chip-missing">{s.wrong.length} wrong Confirmed</span>}
+                  {s && s.heldBack.length > 0 && <span className="chip chip-unclear">{s.heldBack.length} held back</span>}
+                  {s && s.vagueMissed.length > 0 && <span className="chip chip-unclear">{s.vagueMissed.length} vague missed</span>}
+                </span>
               </summary>
               <blockquote className="case-full">{c.text}</blockquote>
               <p>

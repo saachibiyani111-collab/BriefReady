@@ -45,6 +45,9 @@ function ItemRow({
   const before = text.slice(item.sentence.start, item.start);
   const after = text.slice(item.end, item.sentence.end);
   const origin = item.origin === 'ai' && mode === 'sample' ? 'saved pointer' : item.suggestion ? 'found by keyword' : ORIGIN_NOTE[item.origin];
+  // The words were found, and the only thing holding the line back is that the word rules cannot read this language.
+  // The user can read it, so the user may confirm it.
+  const heldByLanguageOnly = item.origin !== 'user' && item.label === 'unclear' && item.reasons.length > 0 && item.reasons.every((r) => r.kind === 'language');
   return (
     <div
       className={`item item-${item.ruledOut ? 'ruled' : item.suggestion && item.label === 'confirmed' ? 'suggest' : item.label}${active ? ' active' : ''}`}
@@ -74,7 +77,7 @@ function ItemRow({
           ))}
         </ul>
       )}
-      {onLink && item.suggestion && item.label === 'confirmed' && (
+      {onLink && ((item.suggestion && item.label === 'confirmed') || heldByLanguageOnly) && (
         <button type="button" className="ghost small" onClick={onLink}>
           Yes, the client said this: link it
         </button>
@@ -465,7 +468,7 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
       {!analysis.english.ok && (
         <p className="banner banner-warn">
           <b>English-only guard.</b> {analysis.english.why} The word rules are English rules, so nothing is confirmed automatically for this
-          message.
+          message. Read each line below and press &ldquo;Yes, the client said this&rdquo; on the ones that are right.
         </p>
       )}
       {analysis.injection.length > 0 && (
@@ -518,10 +521,10 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
               <span className="muted">Checklist:</span>
               <div className="seg" role="group" aria-label="Which checklist to use">
                 <button type="button" className={analysis.kind === 'website' ? 'on' : ''} aria-pressed={analysis.kind === 'website'} onClick={() => update(() => ({ kind: 'website' }))}>
-                  Website (10 decisions)
+                  Website (10<span className="seg-more"> decisions</span>)
                 </button>
                 <button type="button" className={analysis.kind === 'general' ? 'on' : ''} aria-pressed={analysis.kind === 'general'} onClick={() => update(() => ({ kind: 'general' }))}>
-                  Other project (5 decisions)
+                  Other project (5<span className="seg-more"> decisions</span>)
                 </button>
               </div>
             </div>

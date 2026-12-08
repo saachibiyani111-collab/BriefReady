@@ -123,8 +123,15 @@ export function Original({ analysis, hidden, active, onPick, onLink }: Props) {
               data-s={s.start}
               data-ids={s.ids.join(' ')}
               className={`${s.cls}${s.masked ? ' masked' : ''}${active && s.ids.includes(active) ? ' active' : ''}`}
+              tabIndex={0}
+              title="Show why these words have this label"
               onClick={() => {
                 if (window.getSelection()?.isCollapsed !== false) onPick(s.ids[0]);
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                onPick(s.ids[0]);
               }}
             >
               {text.slice(s.start, s.end)}
