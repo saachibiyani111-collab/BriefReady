@@ -88,17 +88,38 @@ export interface ChecklistRow {
   group: 'deliver' | 'limit';
 }
 
+/**
+ * True when `inner` only repeats words that `outer` already quotes: "5 page" inside "5 page website".
+ * Two quotes of exactly the same words count once, the first one.
+ */
+function repeats(inner: Item, outer: Item, list: Item[]): boolean {
+  if (inner === outer || outer.start > inner.start || inner.end > outer.end) return false;
+  const longer = outer.end - outer.start > inner.end - inner.start;
+  return longer || list.indexOf(outer) < list.indexOf(inner);
+}
+
+/** The same quotes, without the ones that only repeat part of another quote in the list. */
+export function withoutRepeats(items: Item[], same: (a: Item, b: Item) => boolean = () => true): Item[] {
+  return items.filter((inner) => !items.some((outer) => same(inner, outer) && repeats(inner, outer, items)));
+}
+
 /** What will be handed over, in the client's own words, each line with its source. */
 export function checklistRows(a: Analysis): ChecklistRow[] {
   const rows: ChecklistRow[] = [];
+  const tagOf = (item: Item): ChecklistRow['tag'] => (item.label === 'confirmed' && !item.suggestion ? 'Client said' : 'To be confirmed');
+  const listed = a.decisions
+    .filter((d) => d.id === 'what' || d.id === 'pages' || d.id === 'features')
+    .flatMap((d) => d.items.filter((item) => !item.vagueOnly && !item.ruledOut));
+  // A quote shown under two decisions ("5 page website" and "5 page") is one line to deliver, as long as both carry the same source tag.
+  const kept = new Set(withoutRepeats(listed, (x, y) => tagOf(x) === tagOf(y)));
   for (const d of a.decisions) {
     if (d.id !== 'what' && d.id !== 'pages' && d.id !== 'features') continue;
     for (const item of d.items) {
-      if (item.vagueOnly || item.ruledOut) continue;
+      if (!kept.has(item)) continue;
       rows.push({
         id: item.id,
         text: clip(item.quote, 140),
-        tag: item.label === 'confirmed' && !item.suggestion ? 'Client said' : 'To be confirmed',
+        tag: tagOf(item),
         group: 'deliver',
       });
     }
@@ -134,7 +155,7 @@ export function checklistText(a: Analysis): string {
 
 /** The read-back: the client's own words, so they can see what was understood. */
 export function readBack(a: Analysis): string[] {
-  const confirmed = a.items.filter((i) => i.label === 'confirmed' && !i.suggestion && !i.vagueOnly);
+  const confirmed = withoutRepeats(a.items.filter((i) => i.label === 'confirmed' && !i.suggestion && !i.vagueOnly));
   return confirmed.slice(0, 6).map((i) => `"${clip(i.quote, 110)}"`);
 }
 

@@ -651,8 +651,8 @@ export function analyze(input: AnalyzeInput): Analysis {
       });
     }
 
-    // Guards.
-    if (!english.ok) {
+    // Guards. A link the user made by hand is the user's own reading of the message, so the language guard does not hold it back.
+    if (!english.ok && it.origin !== 'user') {
       add({ check: 0, kind: 'language', word: '', text: 'The message is not mostly English, so nothing is confirmed automatically.' });
     }
     if (injection.some((s) => overlaps(s, it))) {

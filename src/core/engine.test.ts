@@ -626,6 +626,16 @@ describe('guards', () => {
     expect(kinds(a, 'website')).toContain('language');
   });
 
+  it('lets the user confirm a line by hand in such a message, and still holds what the AI pointed at', () => {
+    const text = 'Bhai ek website chahiye jaldi, 5 pages ka, budget kam hai.';
+    const at = text.indexOf('website');
+    const a = run(text, [p('what', 'website'), p('pages', '5 pages')], { userLinks: [{ decision: 'what', start: at, end: at + 'website'.length }] });
+    expect(status(a, 'what')).toBe('confirmed');
+    expect(item(a, 'website').origin).toBe('user');
+    expect(status(a, 'pages')).toBe('unclear');
+    expect(kinds(a, '5 pages')).toContain('language');
+  });
+
   it('catches Devanagari and leaves plain English alone', () => {
     expect(languageGuard('हमें एक वेबसाइट चाहिए website').ok).toBe(false);
     expect(languageGuard('Hi, we run a bakery in Pune and need a website.').ok).toBe(true);
@@ -718,6 +728,33 @@ describe('what the user copies', () => {
     const email = messageText(a, { style: 'email', questions: a.questions.slice(0, 2), hints: false });
     expect(email.startsWith('Subject: ')).toBe(true);
     expect(email).not.toContain('(Answer:');
+  });
+});
+
+describe('one line per quote in what the user copies', () => {
+  const text = 'Hi, I need a 5 page website for my dental clinic with an appointment form. Budget is Rs 25,000.';
+  const a = run(text, [p('what', '5 page website'), p('pages', '5 page'), p('features', 'appointment form'), p('budget', 'Budget is Rs 25,000')]);
+
+  it('keeps both decisions confirmed in the brief', () => {
+    expect(status(a, 'what')).toBe('confirmed');
+    expect(status(a, 'pages')).toBe('confirmed');
+  });
+
+  it('does not list "5 page" again when "5 page website" is already listed', () => {
+    const list = checklistText(a);
+    expect(list).toContain('[ ] "5 page website"  (Client said)');
+    expect(list).not.toContain('[ ] "5 page"  ');
+    const msg = messageText(a, { style: 'whatsapp', questions: [], hints: true });
+    expect(msg).toContain('• "5 page website"');
+    expect(msg).not.toContain('• "5 page"\n');
+    expect(msg).toContain('• "Budget is Rs 25,000"');
+  });
+
+  it('does the same when both quotes are held back by a hedge', () => {
+    const b = run('Maybe a 5 page website, we will see.', [p('what', '5 page website'), p('pages', '5 page')]);
+    const rows = checklistText(b);
+    expect(rows).toContain('"5 page website"  (To be confirmed)');
+    expect(rows).not.toContain('"5 page"  ');
   });
 });
 
