@@ -224,9 +224,27 @@ function keyRefused(data) {
   return typeof error.message === 'string' && /api key/i.test(error.message);
 }
 
-async function ask(model, key, text, variant, auth = 'header') {
+/** One call to one model may take this long. After that the next model is tried. */
+const CALL_MS = 8_000;
+/** All calls for one request together. Kept under the 30-second limit of the function and the 28 seconds the browser waits. */
+const TOTAL_MS = 24_000;
+/** A new call is not started with less time than this left. */
+const MIN_CALL_MS = 3_000;
+/**
+ * A model that has just failed (no answer in time, allowance used up, or an error on its side)
+ * goes to the back of the queue for a few minutes, so the next visitor does not wait for it again.
+ */
+const REST_MS = 3 * 60_000;
+const resting = new Map();
+const rest = (model) => resting.set(model, Date.now() + REST_MS);
+function inOrder(models, now = Date.now()) {
+  const fit = models.filter((m) => (resting.get(m) ?? 0) <= now);
+  return [...fit, ...models.filter((m) => !fit.includes(m))];
+}
+
+async function ask(model, key, text, variant, auth = 'header', waitMs = CALL_MS) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12_000);
+  const timer = setTimeout(() => controller.abort(), waitMs);
   try {
     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST',
@@ -300,63 +318,77 @@ export default async function handler(req, res) {
     return;
   }
 
-  const models = [...new Set([process.env.GEMINI_MODEL, ...DEFAULT_MODELS].filter(Boolean))];
+  const models = inOrder([...new Set([process.env.GEMINI_MODEL, ...DEFAULT_MODELS].filter(Boolean))]);
   let lastError = 'upstream';
   let unreadable = 0;
   /** The last answer from the AI service that was not a success: codes only, never message text. */
   let upstream = null;
   const started = Date.now();
-  try {
-    outer: for (const model of models) {
-      const order = workingVariant ? [workingVariant, ...VARIANTS.filter((v) => v !== workingVariant)] : VARIANTS;
-      for (const variant of order) {
-        if (Date.now() - started > 20_000) throw Object.assign(new Error('out of time'), { name: 'AbortError' });
-        let auth = workingAuth ?? 'header';
-        let { status, data } = await ask(model, key, text, variant, auth);
-        if ((status === 401 || status === 403) && !workingAuth) {
-          auth = 'bearer';
-          ({ status, data } = await ask(model, key, text, variant, auth));
-        }
-        if (status !== 200) upstream = { status, code: typeof data?.error?.status === 'string' ? data.error.status : '', model, variant };
-        if (status === 400 && keyRefused(data)) {
-          lastError = 'bad-key';
-          break outer; // the service says the key itself is not valid: no other model or spelling will help
-        }
-        if (status === 400) {
-          lastError = 'bad-request';
-          continue; // this spelling of the JSON option is not accepted: try the next one
-        }
-        if (status === 429) {
-          lastError = 'rate';
-          break; // this model's allowance is used up: try the next model
-        }
-        if (status === 401 || status === 403) {
-          lastError = 'bad-key';
-          break; // this key may not be allowed to use this model: try the next one
-        }
-        if (status !== 200) {
-          lastError = 'upstream';
-          break;
-        }
-        const written = (data?.candidates?.[0]?.content?.parts ?? [])
-          .filter((p) => !p?.thought) // a model may send its working notes as separate parts: they are not the answer
-          .map((p) => (typeof p?.text === 'string' ? p.text : ''))
-          .join('');
-        const pointers = parsePointers(written);
-        if (!pointers) {
-          lastError = 'bad-output';
-          upstream = { status, code: typeof data?.candidates?.[0]?.finishReason === 'string' ? data.candidates[0].finishReason : '', model, variant };
-          if (++unreadable >= 2) break; // do not keep spending calls on answers that cannot be read
-          continue;
-        }
-        workingVariant = variant;
-        workingAuth = auth;
-        res.status(200).json({ pointers, model });
-        return;
+  const left = () => TOTAL_MS - (Date.now() - started);
+  outer: for (const model of models) {
+    const order = workingVariant ? [workingVariant, ...VARIANTS.filter((v) => v !== workingVariant)] : VARIANTS;
+    for (const variant of order) {
+      if (left() < MIN_CALL_MS) {
+        lastError = 'timeout';
+        break outer; // no time left to wait for another answer
       }
+      let auth = workingAuth ?? 'header';
+      let status;
+      let data;
+      try {
+        ({ status, data } = await ask(model, key, text, variant, auth, Math.min(CALL_MS, left())));
+        if ((status === 401 || status === 403) && !workingAuth && left() >= MIN_CALL_MS) {
+          auth = 'bearer';
+          ({ status, data } = await ask(model, key, text, variant, auth, Math.min(CALL_MS, left())));
+        }
+      } catch (err) {
+        // No answer in time, or the call itself failed. Either way this model is not the one to wait for: try the next.
+        lastError = err?.name === 'AbortError' ? 'timeout' : 'upstream';
+        upstream = null;
+        rest(model);
+        break;
+      }
+      if (status !== 200) upstream = { status, code: typeof data?.error?.status === 'string' ? data.error.status : '', model, variant };
+      if (status === 400 && keyRefused(data)) {
+        lastError = 'bad-key';
+        break outer; // the service says the key itself is not valid: no other model or spelling will help
+      }
+      if (status === 400) {
+        lastError = 'bad-request';
+        continue; // this spelling of the JSON option is not accepted: try the next one
+      }
+      if (status === 429) {
+        lastError = 'rate';
+        rest(model);
+        break; // this model's allowance is used up: try the next model
+      }
+      if (status === 401 || status === 403) {
+        lastError = 'bad-key';
+        break; // this key may not be allowed to use this model: try the next one
+      }
+      if (status !== 200) {
+        lastError = 'upstream';
+        rest(model);
+        break; // the service failed on its side: try the next model
+      }
+      const parts = data?.candidates?.[0]?.content?.parts;
+      const written = (Array.isArray(parts) ? parts : [])
+        .filter((p) => !p?.thought) // a model may send its working notes as separate parts: they are not the answer
+        .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+        .join('');
+      const pointers = parsePointers(written);
+      if (!pointers) {
+        lastError = 'bad-output';
+        upstream = { status, code: typeof data?.candidates?.[0]?.finishReason === 'string' ? data.candidates[0].finishReason : '', model, variant };
+        if (++unreadable >= 2) break; // do not keep spending calls on answers that cannot be read
+        continue;
+      }
+      workingVariant = variant;
+      workingAuth = auth;
+      resting.delete(model);
+      res.status(200).json({ pointers, model });
+      return;
     }
-  } catch (err) {
-    lastError = err?.name === 'AbortError' ? 'timeout' : 'upstream';
   }
   res
     .status(lastError === 'rate' ? 429 : lastError === 'timeout' ? 504 : lastError === 'bad-key' ? 503 : 502)
