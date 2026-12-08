@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Span } from './core/types';
 import { analyze, sanitisePointers } from './core/analyze';
 import { localPointers } from './core/localPointer';
@@ -29,17 +29,76 @@ export default function App() {
       alive = false;
     };
   }, []);
-  // The test set lives at #tests. No router: one hash, one extra screen.
+  // Three screens, three addresses: the start page has no hash, a brief is at #review and the test set at #tests.
+  // No router. The browser's Back and Forward buttons move between them like pages, so Back from a brief
+  // returns to the start page instead of leaving the site.
   const [hash, setHash] = useState(() => window.location.hash);
+  const shown = useRef<Session | null>(null); // the brief on screen now
+  const last = useRef<Session | null>(null); // the brief shown most recently
+  const kept = useRef<Session[]>(saved);
   useEffect(() => {
-    const onHash = () => setHash(window.location.hash);
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    shown.current = session;
+    if (session) last.current = session;
+  }, [session]);
+  useEffect(() => {
+    kept.current = saved;
+  }, [saved]);
+  const startAddress = () => window.location.pathname + window.location.search;
+  useEffect(() => {
+    // A page loaded at an address inside a brief has no brief to show. It is the start page, so it gets the start address.
+    const first = window.location.hash;
+    if (first !== '' && !first.startsWith('#tests')) {
+      window.history.replaceState(null, '', startAddress());
+      setHash('');
+    }
+    const sync = () => {
+      const h = window.location.hash;
+      setHash(h);
+      if (h === '') {
+        setSession(null);
+        return;
+      }
+      if (h.startsWith('#tests')) return;
+      const id: unknown = window.history.state?.brief;
+      if (shown.current) {
+        // A jump inside the open brief. Note which brief this history entry belongs to.
+        if (!id) window.history.replaceState({ brief: shown.current.id }, '');
+        return;
+      }
+      // Back or Forward landed on a brief: show it again, as it was last saved in this browser.
+      const again = kept.current.find((s) => s.id === id) ?? last.current;
+      if (again) setSession(again);
+    };
+    window.addEventListener('hashchange', sync);
+    window.addEventListener('popstate', sync);
+    return () => {
+      window.removeEventListener('hashchange', sync);
+      window.removeEventListener('popstate', sync);
+    };
   }, []);
   const onTests = hash.startsWith('#tests');
-  const leaveTests = () => {
-    window.location.hash = '';
+
+  /** Put a brief on screen. Opened from the start page, it gets its own history entry. */
+  const show = (s: Session) => {
+    setSession(s);
+    window.scrollTo?.({ top: 0 });
+    const h = window.location.hash;
+    // A check that finishes while the test set is open waits behind it.
+    if (h.startsWith('#tests')) return;
+    if (h === '') window.history.pushState({ brief: s.id }, '', '#review');
+    else window.history.replaceState({ brief: s.id }, '', h);
+    setHash(window.location.hash);
+  };
+  /** The start page, as a new history entry: Back returns to the brief the user just left. */
+  const home = () => {
+    setSession(null);
+    if (window.location.hash !== '') window.history.pushState(null, '', startAddress());
     setHash('');
+  };
+  /** From the test set back to what the checker was showing: the open brief, or the start page. */
+  const leaveTests = () => {
+    window.history.pushState(session ? { brief: session.id } : null, '', session ? '#review' : startAddress());
+    setHash(session ? '#review' : '');
   };
 
   // Results are kept in this browser, so a refresh or a busy AI does not lose work.
@@ -77,23 +136,25 @@ export default function App() {
     setBusy(true);
     const masked = maskText(text, [...findPrivateSpans(text), ...hiddenSpans.map((h) => ({ ...h, kind: 'hidden' as const }))]);
     const result = await pointWithAI(masked);
+    // Trying the AI again on the same check replaces that check; it does not add a second one to the saved list.
+    const same = from && from.mode !== 'sample' ? { id: from.id } : {};
     if (result.ok) {
       setAi({ state: 'on', model: result.model });
-      setSession(newSession(text, hiddenSpans, sanitisePointers(result.pointers), 'ai', { model: result.model, ms: result.ms, ...keep }));
+      show(newSession(text, hiddenSpans, sanitisePointers(result.pointers), 'ai', { model: result.model, ms: result.ms, ...keep, ...same }));
     } else {
       setAi({ state: result.code === 'no-key' ? 'off' : result.code === 'rate' ? 'limit' : 'trouble' });
-      if (from?.mode === 'sample') setSession({ ...from, aiNote: result.reason });
-      else setSession(newSession(text, hiddenSpans, localPointers(text), 'rules', { aiNote: result.reason, ...keep }));
+      if (from?.mode === 'sample') {
+        setSession({ ...from, aiNote: result.reason });
+        window.scrollTo?.({ top: 0 });
+      } else show(newSession(text, hiddenSpans, localPointers(text), 'rules', { aiNote: result.reason, ...keep, ...same }));
     }
     setBusy(false);
-    window.scrollTo?.({ top: 0 });
   };
 
   const openSample = (s: Sample) => {
     setDraft(s.text);
     setHidden([]);
-    setSession(newSession(s.text, [], s.pointers, 'sample', { sampleId: s.id }));
-    window.scrollTo?.({ top: 0 });
+    show(newSession(s.text, [], s.pointers, 'sample', { sampleId: s.id }));
   };
 
   const update = (patch: (s: Session) => Partial<Session>) => setSession((s) => (s ? { ...s, ...patch(s) } : s));
@@ -104,18 +165,15 @@ export default function App() {
         <button
           type="button"
           className="brand"
-          onClick={() => {
-            setSession(null);
-            if (onTests) leaveTests();
-          }}
+          onClick={home}
           aria-label="BriefReady: back to the start"
         >
           <Logo />
           <span className="brand-name">BriefReady</span>
         </button>
         <span className="motto">No quote, no claim.</span>
+        <AiBadge state={ai.state} model={ai.model} />
         <nav className="top-nav" aria-label="Site">
-          <AiBadge state={ai.state} model={ai.model} />
           <a className="top-link" href="#tests">
             Test set and results
           </a>
@@ -130,10 +188,9 @@ export default function App() {
           canRun={hash === '#tests-run'}
           onBack={leaveTests}
           onOpen={(text) => {
-            setSession(null);
             setDraft(text);
             setHidden([]);
-            leaveTests();
+            home();
             window.scrollTo?.({ top: 0 });
           }}
         />
@@ -143,7 +200,7 @@ export default function App() {
           analysis={analysis}
           update={update}
           busy={busy}
-          onBack={() => setSession(null)}
+          onBack={home}
           onLive={() => check(session.text, session.hidden, { added: session.added, userLinks: session.userLinks, kind: session.kind }, session)}
         />
       ) : (
@@ -158,15 +215,17 @@ export default function App() {
           saved={saved}
           onOpen={(s) => {
             setDraft(s.text);
-            setSession(s);
+            show(s);
           }}
-          onDelete={(id) =>
+          onDelete={(id) => {
+            // A deleted check is gone for the Back and Forward buttons too.
+            if (last.current?.id === id) last.current = null;
             setSaved((prev) => {
               const next = prev.filter((s) => s.id !== id);
               saveSessions(next);
               return next;
-            })
-          }
+            });
+          }}
         />
       )}
 

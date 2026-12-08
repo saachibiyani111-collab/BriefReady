@@ -5,9 +5,13 @@ import App from './App';
 const answer = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
+/** The whole text of the AI status in the header. */
+const aiStatus = () => document.querySelector('.ai')?.textContent ?? '';
+
 describe('the screen', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
     window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
   });
   afterEach(() => {
@@ -98,7 +102,7 @@ describe('the screen', () => {
   it('says in the header whether the live AI is on, before anything is run', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => answer({ ready: false })));
     render(<App />);
-    await waitFor(() => screen.getByText(/Live AI is off: word rules only/));
+    await waitFor(() => expect(aiStatus()).toBe('Live AI is off: word rules only'));
     cleanup();
     vi.stubGlobal('fetch', vi.fn(async () => answer({ ready: true })));
     render(<App />);
@@ -143,7 +147,7 @@ describe('the screen', () => {
     await waitFor(() => screen.getByText(/Live AI is ready/));
     fireEvent.change(screen.getByLabelText(/The client.s message/), { target: { value: 'We need a website.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Check this request' }));
-    await waitFor(() => screen.getByText(/Live AI is on \(mock-model\)/));
+    await waitFor(() => expect(aiStatus()).toBe('Live AI is on (mock-model)'));
     cleanup();
     vi.stubGlobal(
       'fetch',
@@ -154,7 +158,119 @@ describe('the screen', () => {
     render(<App />);
     fireEvent.change(screen.getByLabelText(/The client.s message/), { target: { value: 'We need a website.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Check this request' }));
-    await waitFor(() => screen.getByText(/Live AI allowance is used up for now/));
+    await waitFor(() => expect(aiStatus()).toBe('Live AI allowance is used up for now: word rules only'));
     expect(screen.getByText(/service code 429 RESOURCE_EXHAUSTED/)).toBeTruthy();
+  });
+
+  it('lets the user confirm, with one tap, a line the English-only guard held back', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: { method?: string }) =>
+        init?.method === 'GET'
+          ? answer({ ready: true })
+          : answer({ model: 'mock-model', pointers: [{ decision: 'what', heading: 'deliverables', quote: 'website' }, { decision: 'pages', heading: 'deliverables', quote: '5 pages' }] }),
+      ),
+    );
+    render(<App />);
+    fireEvent.change(screen.getByLabelText(/The client.s message/), { target: { value: 'Mujhe ek website chahiye, 5 pages hone chahiye, aur jaldi launch karna hai.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check this request' }));
+    await waitFor(() => screen.getByText(/English-only guard\./));
+    expect(screen.getByRole('group', { name: /^0 of 10 confirmed/ })).toBeTruthy();
+    const what = screen.getByRole('region', { name: /What is being made/ });
+    fireEvent.click(within(what).getByRole('button', { name: 'Yes, the client said this: link it' }));
+    expect(screen.getByRole('group', { name: /^1 of 10 confirmed/ })).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: /What is being made/ })).getByText(/linked by you/)).toBeTruthy();
+    // The other line is still held until the user confirms it too.
+    expect(within(screen.getByRole('region', { name: /^Pages/ })).getByText(/not mostly English/)).toBeTruthy();
+  });
+
+  it('keeps one line per message in the recent checks, however many times it is run', async () => {
+    let first = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: { method?: string }) => {
+        if (init?.method === 'GET') return answer({ ready: true });
+        if (first) {
+          first = false;
+          return answer({ error: 'timeout' }, 504);
+        }
+        return answer({ model: 'mock-model', pointers: [{ decision: 'what', heading: 'deliverables', quote: 'a website' }] });
+      }),
+    );
+    render(<App />);
+    fireEvent.change(screen.getByLabelText(/The client.s message/), { target: { value: 'We need a website.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check this request' }));
+    await waitFor(() => screen.getByText(/The AI took too long to answer/));
+    fireEvent.click(screen.getByRole('button', { name: 'Try the AI again' }));
+    await waitFor(() => screen.getByText(/Checked with the live AI/));
+    fireEvent.click(screen.getByRole('button', { name: 'Check another request' }));
+    expect(screen.getAllByRole('button', { name: 'Delete this saved check' })).toHaveLength(1);
+    // Opening the same sample twice also leaves one line for it.
+    fireEvent.click(screen.getByRole('button', { name: /Short and vague/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check another request' }));
+    fireEvent.click(screen.getByRole('button', { name: /Short and vague/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check another request' }));
+    expect(screen.getAllByRole('button', { name: 'Delete this saved check' })).toHaveLength(2);
+  });
+
+  it('treats the start page and a brief as two pages: Back returns to the start, Forward to the brief', async () => {
+    render(<App />);
+    expect(window.location.hash).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: /Short and vague/ }));
+    expect(screen.getByText(/Sample run\./)).toBeTruthy();
+    expect(window.location.hash).toBe('#review');
+    window.history.back();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Check this request' })).toBeTruthy());
+    expect(window.location.hash).toBe('');
+    expect(screen.queryByText(/Sample run\./)).toBeNull();
+    window.history.forward();
+    await waitFor(() => expect(screen.getByText(/Sample run\./)).toBeTruthy());
+    expect(screen.getByRole('group', { name: '1 of 10 confirmed · 2 unclear · 7 missing' })).toBeTruthy();
+  });
+
+  it('returns to the brief, with its edits, when Back is pressed after “Check another request”', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Short and vague/ }));
+    const what = screen.getByRole('region', { name: /What is being made/ });
+    fireEvent.click(within(what).getByRole('button', { name: /Remove the link/ }));
+    expect(screen.getByRole('group', { name: '0 of 10 confirmed · 2 unclear · 8 missing' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Check another request' }));
+    expect(screen.getByRole('button', { name: 'Check this request' })).toBeTruthy();
+    expect(window.location.hash).toBe('');
+    window.history.back();
+    await waitFor(() => expect(screen.getByRole('group', { name: '0 of 10 confirmed · 2 unclear · 8 missing' })).toBeTruthy());
+  });
+
+  it('shows the start page, at the start address, when the site is opened at an address inside a brief', () => {
+    window.history.replaceState(null, '', '/#decision-budget');
+    render(<App />);
+    expect(screen.getByRole('button', { name: 'Check this request' })).toBeTruthy();
+    expect(window.location.hash).toBe('');
+  });
+
+  it('lets a highlight in the message be opened from the keyboard', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Bakery message/ }));
+    const highlight = screen.getByText('live by next Friday', { selector: '.original mark' });
+    expect(highlight.getAttribute('tabindex')).toBe('0');
+    expect(document.querySelector('.item.active')).toBeNull();
+    fireEvent.keyDown(highlight, { key: 'Enter' });
+    expect(document.querySelector('.item.active')?.textContent).toContain('next Friday');
+  });
+
+  it('shows every kind of miss on a test request, and opens a request in the checker', async () => {
+    window.history.replaceState(null, '', '/#tests');
+    render(<App />);
+    expect(screen.getByText('Test set: 30 requests, three numbers')).toBeTruthy();
+    // In the recorded live run, E4 has a wrong Confirmed and a clear detail held back. Both are on its row.
+    const row = screen.getByText('E4').closest('summary') as HTMLElement;
+    expect(within(row).getByText('1 wrong Confirmed')).toBeTruthy();
+    expect(within(row).getByText('1 held back')).toBeTruthy();
+    fireEvent.click(within(row.closest('details') as HTMLElement).getByRole('button', { name: 'Open this request in the checker' }));
+    expect((screen.getByLabelText(/The client.s message/) as HTMLTextAreaElement).value).toContain('I need a logo for my cafe');
+    expect(window.location.hash).toBe('');
+    // Back returns to the test set.
+    window.history.back();
+    await waitFor(() => expect(screen.getByText('Test set: 30 requests, three numbers')).toBeTruthy());
   });
 });

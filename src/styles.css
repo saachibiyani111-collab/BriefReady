@@ -170,7 +170,16 @@ a {
   border-radius: 999px;
 }
 
+.top > .ai {
+  margin-left: auto;
+}
+
+.ai + .top-nav {
+  margin-left: 4px;
+}
+
 .ai-dot {
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -442,7 +451,8 @@ mark.suggest {
   text-underline-offset: 4px;
 }
 
-mark.active {
+mark.active,
+.original mark:focus-visible {
   outline: 2px solid var(--pen);
   outline-offset: 2px;
 }
@@ -1732,10 +1742,20 @@ mark.active {
 }
 
 .toggle {
-  display: block;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
   margin-top: 12px;
   font-size: 14px;
   color: var(--muted);
+}
+
+.toggle input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--pen);
 }
 
 .tabs {
@@ -1764,6 +1784,8 @@ mark.active {
   font-family: var(--mono);
   font-size: 13.5px;
   min-height: 260px;
+  max-height: 520px;
+  field-sizing: content;
   margin-bottom: 10px;
 }
 
@@ -1806,6 +1828,25 @@ mark.active {
 .raw td:last-child {
   font-family: var(--quote);
   font-size: 15px;
+}
+
+.raw.by-type th,
+.raw.by-type td {
+  padding: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.raw.by-type td:last-child {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.raw.by-type td:first-child {
+  font-weight: 600;
+}
+
+.nowrap {
+  white-space: nowrap;
 }
 
 /* ---------- test set page ---------- */
@@ -1891,6 +1932,12 @@ mark.active {
   color: var(--ink-soft);
 }
 
+.case-marks {
+  flex: none;
+  display: inline-flex;
+  gap: 4px;
+}
+
 .case p {
   margin: 6px 0;
   font-size: 14.5px;
@@ -1966,11 +2013,17 @@ code {
     padding-top: 14px;
   }
 
-  .top-nav {
+  .top-nav,
+  .ai + .top-nav {
     margin-left: 0;
     width: 100%;
     justify-content: flex-start;
     gap: 6px 14px;
+  }
+
+  /* One line for the name and the AI status: the status keeps its first half. */
+  .ai-more {
+    display: none;
   }
 
   .verdict {
@@ -1995,12 +2048,21 @@ code {
     padding: 8px 14px;
   }
 
+  /* Each row scrolls sideways. The right edge fades, so it is clear there is more. */
   .bar-links,
   .bar-copy {
     flex-wrap: nowrap;
     overflow-x: auto;
     width: 100%;
     scrollbar-width: none;
+    padding-right: 26px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent);
+  }
+
+  .bar-links::-webkit-scrollbar,
+  .bar-copy::-webkit-scrollbar {
+    display: none;
   }
 
   .bar-links a,
@@ -2044,6 +2106,39 @@ code {
     order: 3;
     flex-basis: 100%;
     text-align: left;
+  }
+
+  /* "Website (10)" and "Other project (5)": short enough to sit on one line beside their label. */
+  .seg-more {
+    display: none;
+  }
+
+  /* The label and Remove share a line; where the words came from goes under them. */
+  .item-top .where {
+    order: 3;
+    flex-basis: 100%;
+  }
+
+  /* A test request gets a line to itself, under its number, type and result. */
+  .case summary {
+    flex-wrap: wrap;
+    row-gap: 5px;
+  }
+
+  .case-marks {
+    margin-left: auto;
+  }
+
+  .case-text {
+    order: 5;
+    flex: 1 0 100%;
+    white-space: normal;
+  }
+
+  .raw.by-type th,
+  .raw.by-type td {
+    padding: 8px 5px;
+    font-size: 13px;
   }
 
   .numbers th,

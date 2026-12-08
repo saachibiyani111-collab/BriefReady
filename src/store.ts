@@ -70,5 +70,14 @@ export function saveSessions(list: Session[]): void {
   }
 }
 
-/** Put a session at the front of the list, replacing an older copy of itself. */
-export const upsert = (list: Session[], s: Session): Session[] => [s, ...list.filter((x) => x.id !== s.id)].slice(0, KEEP);
+/** True when the user has changed nothing in this check. */
+const untouched = (s: Session): boolean =>
+  s.userLinks.length === 0 && s.removed.length === 0 && s.added.length === 0 && Object.keys(s.edits).length === 0 && s.ticked === undefined;
+
+/**
+ * Put a session at the front of the list, replacing an older copy of itself.
+ * An older check of the same message goes too when nothing was changed in it,
+ * so the list shows one line per message, not one per attempt.
+ */
+export const upsert = (list: Session[], s: Session): Session[] =>
+  [s, ...list.filter((x) => x.id !== s.id && !(x.text === s.text && untouched(x)))].slice(0, KEEP);

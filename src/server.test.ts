@@ -107,6 +107,66 @@ describe('api/point', () => {
     expect(fetchMock.mock.calls[0][0]).not.toBe(fetchMock.mock.calls[1][0]);
   });
 
+  /** A call that never answers: it ends only when the function gives up on it. */
+  const hang = (_url: string, init: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+    });
+
+  it('moves to the next model when the first does not answer in time, and lets the slow one rest', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementationOnce(hang).mockImplementation(async () => modelSays('{"pointers":[]}'));
+      const first = fakeRes();
+      const waiting = handler(post('Hello there'), first);
+      await vi.advanceTimersByTimeAsync(8_000);
+      await waiting;
+      expect(first.statusCode).toBe(200);
+      expect(first.body.model).toBe('gemini-3.1-flash-lite');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      // The next visitor does not wait for the slow model again.
+      const second = fakeRes();
+      await handler(post('Hello again'), second);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock.mock.calls[2][0]).toContain('gemini-3.1-flash-lite');
+      // A few minutes later the first model gets its turn back.
+      await vi.advanceTimersByTimeAsync(3 * 60_000 + 1);
+      const third = fakeRes();
+      await handler(post('Hello once more'), third);
+      expect(fetchMock.mock.calls[3][0]).toContain('gemini-3.5-flash-lite');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives up inside its time limit when no model answers, and says it was a timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementation(hang);
+      const res = fakeRes();
+      const waiting = handler(post('Hello there'), res);
+      await vi.advanceTimersByTimeAsync(24_000);
+      await waiting;
+      expect(res.statusCode).toBe(504);
+      expect(res.body).toEqual({ error: 'timeout' });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('moves to the next model when the call itself fails or the service has an error on its side', async () => {
+    fetchMock
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockResolvedValueOnce(new Response('{"error":{"status":"UNAVAILABLE"}}', { status: 503 }))
+      .mockResolvedValueOnce(modelSays('{"pointers":[]}'));
+    const res = fakeRes();
+    await handler(post('Hello there'), res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.model).toBe('gemini-3.8-flash');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('reports a used-up allowance as 429 and unreadable output as 502', async () => {
     fetchMock.mockResolvedValue(new Response('{}', { status: 429 }));
     const a = fakeRes();
