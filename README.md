@@ -35,6 +35,8 @@ Then paste any request of your own and press **Check this request** to run the l
 on the result says "Checked with the live AI", names the model and the time taken, and counts the phrases
 it pointed at, found and blocked. If the AI cannot be reached, the banner says so and the word rules still run.
 
+![A request we typed on the live site, answered by the live AI: the banner names the model and the time, 7 decisions confirmed, 1 unclear, 2 missing](docs/live.png)
+
 The link **Test set and results** (top right) shows the 30 labelled requests and the three numbers.
 
 ![The start screen: a paste box on the left, and one real request marked up by the engine on the right](docs/start.png)
@@ -58,12 +60,15 @@ The link **Test set and results** (top right) shows the 30 labelled requests and
 - Phone numbers and email addresses are hidden from the AI. You can hide any other words too.
 - A ten-decision checklist for websites and a five-decision checklist for other projects.
 - Rules-only mode when the AI is not available: decisions read "Not checked", never "Missing".
-- An English-only guard: if a message is not mostly English, nothing is confirmed automatically.
+- An English-only guard: if a message is not mostly English, nothing is confirmed automatically. The user can
+  confirm each line the AI pointed at with one tap.
 - A guard for messages that try to give the AI orders.
 - Four built-in samples that run without any AI call.
 - A public test set of 30 labelled requests with three reported numbers (the "Test set and results" page).
 - Recent checks are saved in your browser. Nothing is stored on a server.
-- Works on a phone.
+- The browser's Back button goes from a brief to the start page, and Forward goes back to the brief with
+  its edits. The start page, a brief and the test set each have their own address.
+- Works on a phone, and a highlight can be opened from the keyboard (Tab to it, then Enter).
 
 ---
 
@@ -140,6 +145,10 @@ Browser (React + TypeScript)                         Vercel serverless function
   environment. Nothing is stored.
 - **The AI output is never trusted.** It is validated on the server (shape) and again in the browser
   (every quote must be found in the message).
+- **A slow or busy model is not a failed check.** The function knows three models. If one does not answer
+  within 8 seconds, has no allowance left or fails on its side, the next one is tried, and the one that
+  failed goes to the back of the queue for three minutes so the next visitor does not wait for it.
+  Everything for one request ends within 24 seconds.
 - **Same-length masking.** Emails, phone numbers and words you hide are replaced with placeholders of the
   same length, so a position in the masked text is the same position in the original. The real words are
   put back only in your browser.
@@ -200,8 +209,8 @@ Browser (React + TypeScript)                         Vercel serverless function
 npm test
 ```
 
-133 automated tests: 97 on the engine, 8 on the test set and its scoring, 16 on the server function (with the
-AI call replaced by a stand-in), 12 on the screen. They include the two worked examples from our Round 1 plan,
+147 automated tests: 101 on the engine, 8 on the test set and its scoring, 19 on the server function (with the
+AI call replaced by a stand-in), 19 on the screen. They include the two worked examples from our Round 1 plan,
 which must give exactly the numbers we promised ("1 of 10 confirmed · 2 unclear · 7 missing" and
 "2 of 10 confirmed · 3 unclear · 5 missing").
 
@@ -231,6 +240,18 @@ npm run eval         # prints the three numbers
 
 Recorded 2026-12-07. The live AI run used `gemini-3.5-flash-lite` for all 30 requests. 0 blocked
 claims (phrases the AI pointed at that were not in the message). See `src/eval/live-run.json`.
+
+What the live run got wrong, request by request:
+
+- **Three wrong Confirmed.** D4 holds a clash that only meaning shows ("No online payment needed" next to
+  "Add a Pay Now button"); we kept it in on purpose. In E4, a logo job, the AI filed "3 concepts" under
+  Revisions: the words are in the message, so the check passed, but three logo options are not three rounds
+  of changes. In B3 the feature list ends with "Maybe a blog later", so our label does not count Features as
+  settled; the AI filed the blog under Pages, which left Features Confirmed.
+- **Three clear details held back.** Caution, not error: "i was thinking" in front of a feature list (B5),
+  and the two-part rules for content and for hosting applied to a logo job and to a redesign (E4, E6).
+- **Two vague phrases missed.** "not sure if website or app is better" and "still deciding about showing
+  fees" sit in clauses the AI did not point at.
 
 The second row answers a narrow question: how far do the six checks get when they are fed plain keyword
 pointers instead of the AI's? It is not what a user sees without the AI. In the product, rules-only mode
@@ -278,7 +299,7 @@ rules-only mode.
   rules-only mode works even when the server or the AI is down, there is one language to test, and the
   server shrinks to one small function. The checks themselves are the ones in the plan.
 - **Vitest instead of pytest**, because the engine is TypeScript. The plan promised at least 40 tests;
-  there are 133.
+  there are 147.
 - **A hedge now reaches as far as its comma, not the whole sentence.** "A website, maybe with a blog"
   hedges the blog, not the website. A hedge still reaches back when it stands alone ("a blog, maybe"),
   and conditions and put-offs still act on the whole clause. This removed false alarms in our tests
@@ -304,6 +325,23 @@ rules-only mode.
   that shows one request marked up by the engine, and shorter rows for decisions the message says nothing
   about. Three small things were added: the live AI status in the header, a ten-block meter in the verdict,
   and the model, time and counts on a live result. The six checks and the labels they give did not change.
+- **Four small changes after we checked the live site ourselves.** One of our own requests got no answer
+  from the first model inside its 12-second limit, and the whole check fell back to word rules. Now the
+  next model is tried after 8 seconds (see "A slow or busy model" above). A quote that only repeats part
+  of another one ("5 page" inside "5 page website") is listed once in the checklist and in the message to
+  the client. Trying the AI again on the same message replaces the saved check instead of adding a second
+  one. And when the English-only guard holds a line back, the user can confirm it with one tap ("Yes, the
+  client said this"): the AI did point at the right Hinglish words in our test, the word rules just cannot
+  vouch for them, so the user does.
+- **A last pass over every screen, at desktop, tablet and phone width.** Each state of the site was opened
+  in an automated browser and every control was used (this pass was run with the AI assistant named
+  below). Four things did not hold up and were fixed. Pressing the browser's
+  Back button on a brief left the site; it now returns to the start page, and Forward returns to the brief.
+  On the test page a request with two kinds of miss showed only one of them on its row (E4 has a wrong
+  Confirmed and a detail held back); every kind now has its own chip. On a phone the by-type table was cut
+  off at the right edge and each test request showed about ten characters; both now fit. And a highlight
+  in the message could only be opened with a mouse; it can now be reached with Tab and opened with Enter.
+  The six checks, the labels and the recorded numbers did not change.
 
 ---
 
@@ -311,12 +349,17 @@ rules-only mode.
 
 - No tests with outside users yet.
 - The word rules are English only. A Hinglish or Hindi message is detected and nothing is confirmed
-  automatically; it is not actually understood.
+  automatically; it is not actually understood. The AI still points at the words, and the user can confirm
+  each line with one tap, but negation and hedges in Hinglish are not read by the rules.
 - A caution word in a far-away sentence that refers back ("... By the way, forget what I said about the
   blog.") is not connected to the item it cancels. Only the same clause, a later clause that points back,
   and a short next sentence are covered.
 - A contradiction that only meaning shows is not caught: "No online payment needed" next to "Add a Pay
   Now button" passes the word rules.
+- The AI can file a real quote under the wrong decision. In the recorded run it put "3 concepts" (logo
+  options) under Revisions, and that decision read Confirmed. The checks prove the quoted words are in the
+  message; they do not prove the words sit under the right decision. The quote is always shown beside its
+  label, and one tap removes the link.
 - Checklists exist for websites and for a general project only. There is no checklist yet for mobile
   apps, branding or other project types.
 - The tool cannot take the client's reply and update the brief. You have to paste a new message.
@@ -331,8 +374,8 @@ The rules of the hackathon ask us to say which AI tools we used.
 
 - **Claude (Anthropic)** is an AI coding assistant. Most of the code and the automated tests in this
   repository were written with it, working from our Round 1 plan. So were the 30 test requests and their
-  labels, and the first drafts of this README and the project PDF. The commits it wrote carry a
-  `Co-Authored-By: Claude` line.
+  labels, and the first drafts of this README and the project PDF. It also ran the browser checks of the
+  deployed site and of each screen. The commits it wrote carry a `Co-Authored-By: Claude` line.
 - **Google Gemini** is the model used inside the product, for the pointing step only. We also asked
   Gemini to review the project as a strict judge and used its comments.
 
