@@ -26,6 +26,9 @@ export interface Choice {
   dropped: { id: string; quote: string }[];
 }
 
+export type BriefStatus = 'Needs Reply' | 'Quoted' | 'Won' | 'Lost';
+export const BRIEF_STATUSES: BriefStatus[] = ['Needs Reply', 'Quoted', 'Won', 'Lost'];
+
 export interface Session {
   id: string;
   createdAt: number;
@@ -58,10 +61,14 @@ export interface Session {
   choices?: Choice[];
   /** In a pasted chat: whose lines are the client's, when the user said so. */
   client?: string;
+  /** Editable brief title for "My Briefs". */
+  title?: string;
+  /** Freelancer workflow status (default 'Needs Reply'). */
+  status?: BriefStatus;
 }
 
 const KEY = 'briefready.sessions.v1';
-const KEEP = 6;
+const KEEP = 25;
 
 export const newId = (): string => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
@@ -108,7 +115,7 @@ export function saveSessions(list: Session[]): void {
 /** True when the user has changed nothing in this check. */
 const untouched = (s: Session): boolean =>
   s.userLinks.length === 0 && s.removed.length === 0 && s.added.length === 0 && Object.keys(s.edits).length === 0 && s.ticked === undefined &&
-  !s.replies?.length;
+  !s.replies?.length && !s.title && (!s.status || s.status === 'Needs Reply');
 
 /**
  * Put a session at the front of the list, replacing an older copy of itself.
