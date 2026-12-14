@@ -6,6 +6,17 @@
  */
 import type { Span } from './types';
 
+/**
+ * Hindi written in English letters ("blog nahi chahiye") needs its own word lists. They are switched on
+ * only while a message that mixes in Hindi words is being checked, so they can never change how an
+ * English message is read. analyze() sets the switch at its start and clears it at its end.
+ */
+let hinglish = false;
+export const setHinglish = (on: boolean): void => {
+  hinglish = on;
+};
+export const hinglishOn = (): boolean => hinglish;
+
 /** Characters replaced one-for-one, so positions never move. */
 const SAME_LENGTH: Record<string, string> = {
   // single quotes and apostrophes
@@ -188,6 +199,9 @@ export function splitSentences(c: string): Span[] {
 
 const CONNECTOR = /(?<![\p{L}\p{N}])(?:but|however|although|though|because|whereas)(?![\p{L}\p{N}])/giu;
 const LEADING_JOINER = /^[\s,;-]*(?:(?:but|however|although|though|because|whereas|and|or|also|then)[\s,]+)*/i;
+// Hinglish: "lekin" and "magar" are "but", "kyunki" is "because". ("par" is left out on purpose: it is also "on".)
+const CONNECTOR_HI = /(?<![\p{L}\p{N}])(?:but|however|although|though|because|whereas|lekin|magar|parantu|kyunki|kyuki|kyonki|warna|varna)(?![\p{L}\p{N}])/giu;
+const LEADING_JOINER_HI = /^[\s,;-]*(?:(?:but|however|although|though|because|whereas|and|or|also|then|lekin|magar|parantu|kyunki|kyuki|kyonki|warna|varna|aur|ya|phir|fir|toh|bas|haan|han|ji|acha|accha|achha|ok|okay)[\s,]+)*/i;
 
 /**
  * Split one sentence into clauses. A clause ends at ";", at a spaced dash, or
@@ -197,7 +211,7 @@ const LEADING_JOINER = /^[\s,;-]*(?:(?:but|however|although|though|because|where
 export function splitClauses(c: string, sentence: Span): Span[] {
   const text = c.slice(sentence.start, sentence.end);
   const cuts: number[] = [];
-  for (const m of text.matchAll(CONNECTOR)) {
+  for (const m of text.matchAll(hinglish ? CONNECTOR_HI : CONNECTOR)) {
     if (m.index !== undefined && m.index > 0) cuts.push(m.index);
   }
   for (let i = 0; i < text.length; i++) {
@@ -209,7 +223,7 @@ export function splitClauses(c: string, sentence: Span): Span[] {
   let from = 0;
   for (const cut of [...cuts, text.length]) {
     if (cut <= from) continue;
-    const piece = text.slice(from, cut).replace(LEADING_JOINER, '');
+    const piece = text.slice(from, cut).replace(hinglish ? LEADING_JOINER_HI : LEADING_JOINER, '');
     const hasWords = /[\p{L}\p{N}]/u.test(piece);
     if (!hasWords) {
       // An empty piece (for example a trailing "though.") joins its neighbour.
@@ -250,7 +264,7 @@ export function splitSegments(c: string, clause: Span): Span[] {
 }
 
 export function stripJoiner(clause: string): string {
-  return clause.replace(LEADING_JOINER, '');
+  return clause.replace(hinglish ? LEADING_JOINER_HI : LEADING_JOINER, '');
 }
 
 export function wordsOf(s: string): string[] {

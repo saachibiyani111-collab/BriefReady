@@ -6,10 +6,10 @@
  * and can never confirm a decision on its own. The user can link it with one tap,
  * which runs the checks again on the user's behalf.
  */
-import type { DecisionSlot, Heading, Pointer, Span } from './types';
+import type { ChecklistKind, DecisionSlot, Heading, Pointer, Span } from './types';
 import { canon, splitClauses, splitSentences } from './text';
 import { findAbsoluteDates, findAmounts, findMonthOnly, findPageCounts, findRelativeDates } from './lexicon';
-import { headingFor } from './catalog';
+import { detectKind, headingFor } from './catalog';
 
 const W = '(?<![\\p{L}\\p{N}])';
 const E = '(?![\\p{L}\\p{N}])';
@@ -40,6 +40,31 @@ const HOSTING = new RegExp(
   'giu',
 );
 
+/* ---- a mobile app ---- */
+const PLATFORMS = new RegExp(
+  `${W}(?:android(?:\\s*(?:and|&|or|\\+|,)\\s*(?:ios|iphone))?|(?:ios|iphone)(?:\\s*(?:and|&|or|\\+|,)\\s*android)?|both\\s+platforms)${E}`,
+  'giu',
+);
+const ACCOUNTS = new RegExp(
+  `${W}(?:log\\s?in|sign\\s?in|sign\\s?up|otp|user\\s+accounts?|registration)(?:\\s+(?:with|via|by|using|through)\\s+[^.!?\\n,;]{2,40})?`,
+  'giu',
+);
+const PUBLISHING = new RegExp(
+  `${W}(?:(?:publish|upload|put|release|submit|list)[^.!?\\n]{0,30}?(?:play\\s?store|app\\s?store|stores?)|(?:play\\s?store|app\\s?store)(?:\\s+(?:and|&)\\s+(?:the\\s+)?(?:play\\s?store|app\\s?store))?)${E}`,
+  'giu',
+);
+/* ---- logo and branding ---- */
+const CONCEPTS = new RegExp(
+  `${W}(?:\\d+(?:\\s*(?:-|to|or)\\s*\\d+)?|one|two|three|four|five|a few|a couple of)\\s+(?:(?:logo|design|initial|first|different)\\s+)?(?:concepts?|options?|designs?|samples?|variations?)${E}`,
+  'giu',
+);
+const FORMAT = '(?:png|jpe?g|svg|pdf|eps|psd|vector(?:\\s+files?)?|source\\s+files?|editable\\s+files?|ai\\s+files?)';
+const FORMATS = new RegExp(`${W}${FORMAT}(?:\\s*(?:,|and|&|\\+)\\s*(?:the\\s+)?${FORMAT})*${E}`, 'giu');
+const RIGHTS = new RegExp(`${W}(?:copyrights?|ownership|full\\s+rights|all\\s+rights|rights\\s+to\\s+(?:the\\s+)?(?:logo|design)|own\\s+the\\s+(?:logo|design|files))${E}`, 'giu');
+const PLACE = '(?:shop\\s+board|sign\\s?board|packaging|boxes|cups|menu|visiting\\s+cards?|business\\s+cards?|instagram|facebook|social\\s+media|website|uniforms?|stationery|stickers?|banners?)';
+const USAGE = new RegExp(`${W}(?:the\\s+|our\\s+|my\\s+)?${PLACE}(?:\\s*(?:,|and|&)\\s*(?:the\\s+|our\\s+)?${PLACE})*${E}`, 'giu');
+const LOGIN_LIKE = /log\s?in|sign\s?in|sign\s?up|user\s+accounts?/i;
+
 const DONE = new RegExp(`${W}(?:(?:done|finished|complete|completed)\\s+when\\s+[^.!?\\n]{3,80}|(?:consider|call)\\s+it\\s+(?:done|finished|complete)[^.!?\\n]{0,60})`, 'giu');
 const URL = /(?:https?:\/\/|www\.)[^\s,)]+|[\w-]+\.(?:com|in|org|net|io|co|shop|store)\b(?:\/[^\s,)]*)?/gi;
 const DESIGN_CUE = /(?<![\p{L}])(?:like|look|looks|design|style|similar|reference|references|inspiration|inspired|example)(?![\p{L}])/iu;
@@ -47,7 +72,7 @@ const DEADLINE_CUE = /(?<![\p{L}])(?:by|before|deadline|launch|launched|live|rea
 const BUDGET_CUE = /(?<![\p{L}])(?:budget|spend|afford|pay|price|cost|quote)(?![\p{L}])/iu;
 
 /** Point at words by keyword. Every quote is sliced from the message, so check 1 always passes. */
-export function localPointers(text: string): Pointer[] {
+export function localPointers(text: string, forKind?: ChecklistKind): Pointer[] {
   const c = canon(text);
   const out: Pointer[] = [];
   const add = (decision: DecisionSlot, span: Span, heading?: Heading) => {
@@ -60,14 +85,33 @@ export function localPointers(text: string): Pointer[] {
     for (const m of c.matchAll(re)) add(decision, { start: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
   };
 
+  // The same word list picks the checklist here and in the engine, so the keywords match the list on screen.
+  const kind = forKind ?? detectKind(c);
   const what = WHAT.exec(c);
   if (what) add('what', { start: what.index, end: what.index + what[0].length });
-  for (const h of findPageCounts(c, { start: 0, end: c.length })) add('pages', h);
-  each(FEATURES, 'features');
-  each(CONTENT, 'content');
-  each(REVISIONS, 'revisions');
-  each(HOSTING, 'hosting');
-  each(DONE, 'done');
+  if (kind === 'app') {
+    each(PLATFORMS, 'platforms');
+    each(ACCOUNTS, 'accounts');
+    each(PUBLISHING, 'publishing');
+    // Signing in has its own decision on the app list, so it is not listed as a feature as well.
+    for (const m of c.matchAll(FEATURES)) {
+      if (!LOGIN_LIKE.test(m[0])) add('features', { start: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
+    }
+    each(CONTENT, 'content');
+  } else if (kind === 'brand') {
+    each(CONCEPTS, 'concepts');
+    each(FORMATS, 'formats');
+    each(RIGHTS, 'rights');
+    each(USAGE, 'usage');
+    each(REVISIONS, 'revisions');
+  } else {
+    for (const h of findPageCounts(c, { start: 0, end: c.length })) add('pages', h);
+    each(FEATURES, 'features');
+    each(CONTENT, 'content');
+    each(REVISIONS, 'revisions');
+    each(HOSTING, 'hosting');
+    each(DONE, 'done');
+  }
 
   for (const s of splitSentences(c)) {
     for (const cl of splitClauses(c, s)) {

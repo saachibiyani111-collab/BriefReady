@@ -568,8 +568,8 @@ describe('check 6 and the verdict', () => {
     expect(a.verdict.level).toBe('start-ready');
   });
 
-  it('uses the general checklist of five for a request that is not a website', () => {
-    const a = run('I need a logo for my bakery by 5 January.', [p('what', 'a logo'), p('deadline', 'by 5 January')]);
+  it('uses the general checklist of five for a request that is not a website, an app or a logo', () => {
+    const a = run('I need a brochure for my bakery by 5 January.', [p('what', 'a brochure'), p('deadline', 'by 5 January')]);
     expect(a.kind).toBe('general');
     expect(a.decisions.map((d) => d.id)).toEqual(['what', 'deadline', 'content', 'done', 'budget']);
     expect(a.counter).toBe('2 of 5 confirmed · 0 unclear · 3 missing');
@@ -618,27 +618,35 @@ describe('the worked examples from the Round 1 plan', () => {
 });
 
 describe('guards', () => {
-  it('nothing is confirmed when the message is not mostly English', () => {
-    const text = 'Bhai ek website chahiye jaldi, 5 pages ka, budget kam hai.';
-    expect(languageGuard(text).ok).toBe(false);
-    const a = run(text, [p('what', 'website'), p('pages', '5 pages')]);
+  // The word rules read English, and Hindi in English letters. Another script they cannot read at all.
+  const OTHER_SCRIPT = 'हमें एक website चाहिए जिसमें 5 pages हों';
+
+  it('nothing is confirmed when the message is in a script the word rules cannot read', () => {
+    expect(languageGuard(OTHER_SCRIPT).ok).toBe(false);
+    const a = run(OTHER_SCRIPT, [p('what', 'website'), p('pages', '5 pages')]);
     expect(a.counts.confirmed).toBe(0);
     expect(kinds(a, 'website')).toContain('language');
   });
 
   it('lets the user confirm a line by hand in such a message, and still holds what the AI pointed at', () => {
-    const text = 'Bhai ek website chahiye jaldi, 5 pages ka, budget kam hai.';
-    const at = text.indexOf('website');
-    const a = run(text, [p('what', 'website'), p('pages', '5 pages')], { userLinks: [{ decision: 'what', start: at, end: at + 'website'.length }] });
+    const at = OTHER_SCRIPT.indexOf('website');
+    const a = run(OTHER_SCRIPT, [p('what', 'website'), p('pages', '5 pages')], { userLinks: [{ decision: 'what', start: at, end: at + 'website'.length }] });
     expect(status(a, 'what')).toBe('confirmed');
     expect(item(a, 'website').origin).toBe('user');
     expect(status(a, 'pages')).toBe('unclear');
     expect(kinds(a, '5 pages')).toContain('language');
   });
 
-  it('catches Devanagari and leaves plain English alone', () => {
+  it('catches Devanagari, reads Hinglish, and leaves plain English alone', () => {
     expect(languageGuard('हमें एक वेबसाइट चाहिए website').ok).toBe(false);
-    expect(languageGuard('Hi, we run a bakery in Pune and need a website.').ok).toBe(true);
+    const english = languageGuard('Hi, we run a bakery in Pune and need a website.');
+    expect(english.ok).toBe(true);
+    expect(english.hinglish).toBe(false);
+    const hinglish = languageGuard('Bhai ek website chahiye jaldi, 5 pages ka, budget kam hai.');
+    expect(hinglish.ok).toBe(true);
+    expect(hinglish.hinglish).toBe(true);
+    // How the tool worked until 9 December 2026: the same message was held back whole.
+    expect(languageGuard('Bhai ek website chahiye jaldi, 5 pages ka, budget kam hai.', true).ok).toBe(false);
   });
 });
 
@@ -762,5 +770,603 @@ describe('quote lookup helpers', () => {
   it('finds every place a quote occurs', () => {
     const hay = normalise('a blog here, a blog there');
     expect(findQuote(hay, 'a blog')).toHaveLength(2);
+  });
+});
+
+describe('more project types: a mobile app, and logo and branding work', () => {
+  const kindOf = (text: string, pointers: Pointer[] = []) => run(text, pointers).kind;
+
+  it('picks the checklist from the words of the message, and a website word wins', () => {
+    expect(kindOf('We need a mobile app for our gym.')).toBe('app');
+    expect(kindOf('Android app chahiye, Play Store par daalna hai.')).toBe('app');
+    expect(kindOf('Please design a logo for my cafe.')).toBe('brand');
+    expect(kindOf('Need branding and a visiting card for my firm.')).toBe('brand');
+    expect(kindOf('We need a website and a logo.')).toBe('website');
+    expect(kindOf('We want a web app for bookings.')).toBe('website');
+    expect(kindOf('I need a brochure by Friday.')).toBe('general');
+  });
+
+  it('does not take "we will send our logo" for a logo job', () => {
+    expect(kindOf('I need a brochure. We will send our logo and the photos.')).toBe('general');
+    expect(kindOf('Need a poster. I have a logo already.')).toBe('general');
+  });
+
+  it('follows the pointers when the words do not say', () => {
+    expect(kindOf('Something for Android and iPhone, both.', [p('platforms', 'Android and iPhone, both')])).toBe('app');
+    expect(kindOf('Three options please, in PNG.', [p('concepts', 'Three options'), p('formats', 'PNG')])).toBe('brand');
+  });
+
+  it('gives a mobile app its own ten decisions, six of them before a price', () => {
+    const a = sample('app');
+    expect(a.kind).toBe('app');
+    expect(a.decisions.map((d) => d.id)).toEqual(['what', 'platforms', 'features', 'accounts', 'content', 'deadline', 'budget', 'design', 'publishing', 'support']);
+    expect(a.decisions.filter((d) => d.tier === 'price').map((d) => d.id)).toEqual(['what', 'platforms', 'features', 'accounts', 'content', 'deadline']);
+  });
+
+  it('checks the app sample the same way as a website: quotes, labels, verdict, questions', () => {
+    const a = sample('app');
+    expect(a.counter).toBe('5 of 10 confirmed · 3 unclear · 2 missing');
+    expect(a.verdict.headline).toBe('Not ready: 2 things to settle before you give a price');
+    expect(status(a, 'platforms')).toBe('unclear');
+    expect(item(a, 'Android first').label).toBe('confirmed');
+    expect(kinds(a, 'iPhone maybe later')).toContain('hedge');
+    expect(kinds(a, 'before Diwali')).toContain('relative-date');
+    expect(status(a, 'accounts')).toBe('confirmed');
+    expect(status(a, 'publishing')).toBe('confirmed');
+    expect(status(a, 'support')).toBe('missing');
+    // The saved pointers hold one claim that is not in the message. It is blocked.
+    expect(a.blocked.map((b) => b.pointer.quote)).toEqual(['one year of free support is included']);
+    expect(a.questions.slice(0, 2).map((q) => q.text)).toEqual([
+      'You said "iPhone maybe later". Should I include this in the price?',
+      'You said "before Diwali". Which calendar date is that?',
+    ]);
+    expect(a.questions.map((q) => q.text)).toContain('How many rounds of changes are included, and do you want support after the app is live?');
+  });
+
+  it('gives logo work its own ten decisions and checks the logo sample', () => {
+    const a = sample('logo');
+    expect(a.kind).toBe('brand');
+    expect(a.decisions.map((d) => d.id)).toEqual(['what', 'usage', 'concepts', 'revisions', 'rights', 'deadline', 'budget', 'nametext', 'design', 'formats']);
+    expect(a.counter).toBe('6 of 10 confirmed · 2 unclear · 2 missing');
+    expect(a.verdict.headline).toBe('Not ready: 3 things to settle before you give a price');
+    expect(kinds(a, '2-3 options')).toEqual(['range']);
+    expect(kinds(a, 'minimal and classy')).toEqual(['vague', 'vague']);
+    expect(status(a, 'formats')).toBe('confirmed');
+    expect(status(a, 'rights')).toBe('missing');
+    expect(a.blocked.map((b) => b.pointer.quote)).toEqual(['full copyright will be handed over']);
+    expect(a.questions.filter((q) => q.blocker).map((q) => q.text)).toEqual([
+      'You said "2-3 options". Which single figure should I plan for?',
+      'How many rounds of changes on the chosen design should the price include?',
+      'Will you own the final logo fully, with the editable source files, or only have the right to use it?',
+    ]);
+  });
+
+  it('holds "Android or iPhone" as two answers, and asks which', () => {
+    const a = run('We need an app. Android or iPhone, you decide.', [p('what', 'an app'), p('platforms', 'Android or iPhone')]);
+    expect(status(a, 'platforms')).toBe('unclear');
+    expect(kinds(a, 'Android or iPhone')).toContain('conflict');
+    expect(a.questions.find((q) => q.decision === 'platforms')?.text).toContain('Which should I build for: one of them, or both?');
+  });
+
+  it('does not confirm file formats on "all formats", or a number of concepts given twice', () => {
+    const a = run('I need a logo. Send it in all formats. Show me 3 concepts first. My partner wants 5 concepts.', [
+      p('what', 'a logo'), p('formats', 'all formats'), p('concepts', '3 concepts'), p('concepts', '5 concepts'),
+    ]);
+    expect(a.kind).toBe('brand');
+    expect(kinds(a, 'all formats')).toContain('vague');
+    expect(status(a, 'formats')).toBe('unclear');
+    expect(status(a, 'concepts')).toBe('unclear');
+    expect(a.decisions.find((d) => d.id === 'concepts')?.conflict).toContain('different numbers of concepts');
+  });
+
+  it('keeps a client limit as a limit on the new lists too', () => {
+    const a = run('We need a food delivery app. No ads please.', [p('what', 'a food delivery app'), p('none', 'No ads please')]);
+    expect(a.items.find((i) => i.limit)?.quote).toBe('No ads please');
+    expect(status(a, 'what')).toBe('confirmed');
+  });
+
+  it('points by keyword at the decisions of the checklist in rules-only mode', () => {
+    const text = 'Need an Android app with login by OTP. Please publish it on the Play Store.';
+    const found = localPointers(text).map((x) => x.decision);
+    expect(found).toEqual(expect.arrayContaining(['what', 'platforms', 'accounts', 'publishing']));
+    const logo = localPointers('I need a logo. 3 concepts, files in PNG and SVG, for the shop board and Instagram.').map((x) => x.decision);
+    expect(logo).toEqual(expect.arrayContaining(['what', 'concepts', 'formats', 'usage']));
+    // Rules-only mode confirms nothing by itself, on any list.
+    const a = analyze({ text, pointers: localPointers(text), mode: 'rules' });
+    expect(a.kind).toBe('app');
+    expect(a.counts.confirmed).toBe(0);
+  });
+
+  it('has a name, a question, a reason and an answer form for every decision on every list', async () => {
+    const { KINDS, infoFor, listFor, tierFor } = await import('./catalog');
+    for (const kind of KINDS) {
+      const list = listFor(kind);
+      expect(list.length).toBe(kind === 'general' ? 5 : 10);
+      for (const id of list) {
+        const info = infoFor(id, kind);
+        for (const text of [info.name, info.ask, info.why, info.hint]) expect(text.length).toBeGreaterThan(3);
+      }
+      expect(list.filter((id) => tierFor(id, kind) === 'price').length).toBe(kind === 'general' ? 4 : 6);
+    }
+  });
+});
+
+/* ================================================================== Round 3 */
+
+describe('a reply from the client: the brief is updated, not started again', () => {
+  const bakery = SAMPLES.find((x) => x.id === 'bakery')!;
+  const first = () => analyze({ text: bakery.text, pointers: bakery.pointers, mode: 'sample' });
+  const withReply = (text = bakery.reply!.text, pointers: Pointer[] = bakery.reply!.pointers) =>
+    analyze({ text: bakery.text, pointers: bakery.pointers, mode: 'sample', replies: [{ text, pointers, mode: 'sample' }] });
+
+  it('moves the verdict on the bakery sample', () => {
+    const before = first();
+    const after = withReply();
+    expect(before.verdict.headline).toBe('Not ready: 4 things to settle before you give a price');
+    expect(after.verdict.headline).toBe('Not ready: 1 thing to settle before you give a price');
+    expect(before.counts.confirmed).toBe(2);
+    expect(after.counts.confirmed).toBe(5);
+  });
+
+  it('keeps every position of the first message where it was', () => {
+    const before = first();
+    const after = withReply();
+    expect(after.text.startsWith(bakery.text)).toBe(true);
+    expect(after.parts).toHaveLength(2);
+    for (const it of before.items) expect(after.items.find((x) => x.id === it.id)?.quote).toBe(it.quote);
+  });
+
+  it('quotes the reply for every line that changed', async () => {
+    const { replyChanges } = await import('./changes');
+    const list = replyChanges(first(), withReply(), 1);
+    expect(list.verdictMoved).toBe(true);
+    expect(list.changes.length).toBeGreaterThanOrEqual(5);
+    for (const change of list.changes) {
+      expect(change.quotes.length).toBeGreaterThan(0);
+      for (const q of change.quotes) expect(bakery.reply!.text).toContain(q.quote);
+    }
+    expect(list.changes.find((x) => x.decision === 'pages')).toMatchObject({ from: 'unclear', to: 'confirmed', kind: 'settled' });
+    expect(list.changes.find((x) => x.decision === 'deadline')).toMatchObject({ from: 'unclear', to: 'confirmed', kind: 'settled' });
+    expect(list.changes.find((x) => x.decision === 'done')).toMatchObject({ from: 'missing', to: 'confirmed', kind: 'settled' });
+  });
+
+  it('says so when a reply reopens what was confirmed', async () => {
+    const { replyChanges } = await import('./changes');
+    const text = 'We need a website. 5 pages.';
+    const base: Pointer[] = [p('what', 'a website'), p('pages', '5 pages')];
+    const before = analyze({ text, pointers: base, mode: 'ai' });
+    const after = analyze({ text, pointers: base, mode: 'ai', replies: [{ text: 'Maybe 8 pages, not sure yet.', pointers: [p('pages', '8 pages')] }] });
+    expect(status(before, 'pages')).toBe('confirmed');
+    expect(status(after, 'pages')).toBe('unclear');
+    const change = replyChanges(before, after, 1).changes.find((x) => x.decision === 'pages')!;
+    expect(change).toMatchObject({ from: 'confirmed', to: 'unclear', kind: 'reopened' });
+    expect(change.why).toMatch(/Maybe|not sure/i);
+  });
+
+  it('ties each answer to the question it settles', async () => {
+    const { replyChanges } = await import('./changes');
+    const before = first();
+    const list = replyChanges(before, withReply(), 1);
+    const pages = list.changes.find((x) => x.decision === 'pages')!;
+    expect(pages.settles).toEqual(['Your message gives more than one answer here: "5 pages" and "8". Which one should I plan for?']);
+    expect(list.changes.find((x) => x.decision === 'deadline')!.settles).toEqual(['You said "live by next Friday". Which calendar date is that?']);
+    expect(list.changes.find((x) => x.decision === 'done')!.settles).toEqual(['What must be working for you to call it finished?']);
+    // Every question a settled line names was really in the list before the reply.
+    for (const c of list.changes) for (const q of c.settles) expect(before.questions.map((x) => x.text)).toContain(q);
+    // What the reply left open still has something to ask.
+    expect(list.changes.find((x) => x.decision === 'budget')!.stillToAsk).toEqual(['You said "Budget is around 25,000". What is the exact budget figure?']);
+    expect(list.changes.find((x) => x.decision === 'features')!.stillToAsk[0]).toMatch(/Which one should I go with\?$/);
+  });
+
+  it('a later clear answer settles an earlier vague one, and the old words stay on show', () => {
+    const after = withReply();
+    expect(status(after, 'pages')).toBe('confirmed');
+    const old = item(after, 'About 5 pages');
+    expect(old.label).toBe('unclear');
+    expect(old.answered).toBe(true);
+    expect(item(after, 'live by next Friday').answered).toBe(true);
+    expect(status(after, 'deadline')).toBe('confirmed');
+    // An answered line asks nothing any more.
+    expect(after.questions.some((q) => /next Friday/.test(q.text))).toBe(false);
+  });
+
+  it('leaves what the reply says vaguely at Unclear', () => {
+    const after = withReply();
+    expect(status(after, 'budget')).toBe('unclear');
+    expect(kinds(after, 'Budget is around 25,000')).toContain('approx');
+    const list = withReply('Maybe 6 pages. We will decide the budget later.', [p('pages', '6 pages'), p('budget', 'decide the budget later')]);
+    expect(status(list, 'pages')).toBe('unclear');
+    expect(item(list, 'About 5 pages').answered).toBe(false);
+  });
+
+  it('shows a reply that contradicts the first message as two answers, with both quotes', () => {
+    const after = withReply();
+    expect(status(after, 'features')).toBe('unclear');
+    const blog = item(after, 'add a blog');
+    expect(blog.label).toBe('unclear');
+    const reason = blog.reasons.find((r) => r.kind === 'conflict')!;
+    expect(reason.check).toBe(5);
+    expect(reason.text).toContain('"Do not add a blog"');
+    expect(reason.text).toContain('"add a blog"');
+    expect(after.questions[0].text).toBe('Your first message says "Do not add a blog" and your reply says "add a blog". Which one should I go with?');
+    expect(after.questions[0].blocker).toBe(true);
+  });
+
+  it('two clear answers that differ are two answers, not a quiet overwrite', () => {
+    const text = 'We need a website. 5 pages. Budget is 20,000.';
+    const base: Pointer[] = [p('what', 'a website'), p('pages', '5 pages'), p('budget', 'Budget is 20,000')];
+    const a = analyze({ text, pointers: base, mode: 'ai', replies: [{ text: 'Make it 8 pages. Budget is 30,000.', pointers: [p('pages', '8 pages'), p('budget', 'Budget is 30,000')] }] });
+    expect(status(a, 'pages')).toBe('unclear');
+    expect(status(a, 'budget')).toBe('unclear');
+    expect(item(a, '5 pages').reasons.some((r) => r.kind === 'conflict')).toBe(true);
+    expect(item(a, '8 pages').reasons.some((r) => r.kind === 'conflict')).toBe(true);
+    // The same answer said twice is not a conflict.
+    const same = analyze({ text, pointers: base, mode: 'ai', replies: [{ text: 'Yes, 5 pages.', pointers: [p('pages', '5 pages')] }] });
+    expect(status(same, 'pages')).toBe('confirmed');
+  });
+
+  it('picking one of two answers deletes nothing: the other answer stays, set aside, and is not used', () => {
+    const base = { text: bakery.text, pointers: bakery.pointers, mode: 'sample' as const, replies: [{ text: bakery.reply!.text, pointers: bakery.reply!.pointers, mode: 'sample' as const }] };
+    const after = withReply();
+    const limit = after.items.find((i) => i.limit && i.quote === 'Do not add a blog')!;
+    // The user goes with the reply: "add a blog".
+    const picked = analyze({ ...base, setAside: [limit.id] });
+    expect(item(picked, 'add a blog').label).toBe('confirmed');
+    expect(status(picked, 'features')).toBe('confirmed');
+    expect(picked.verdict.headline).toBe('Ready to give a price');
+    const kept = picked.items.find((i) => i.quote === 'Do not add a blog')!;
+    expect(kept.setAside).toBe(true);
+    expect(briefText(picked)).toContain('Set aside by you (you picked the other answer): "Do not add a blog"');
+    expect(checklistText(picked)).not.toContain('Must not include');
+    expect(picked.questions.some((q) => /Which one should I go with/.test(q.text))).toBe(false);
+    // The user goes with the first message: the blog stays out, and the reply's request is kept as history.
+    const other = analyze({ ...base, setAside: [item(after, 'add a blog').id] });
+    expect(other.items.find((i) => i.limit)?.label).toBe('confirmed');
+    expect(item(other, 'add a blog').setAside).toBe(true);
+    expect(status(other, 'features')).toBe('confirmed');
+    expect(checklistText(other)).toContain('"Do not add a blog"');
+    expect(checklistText(other)).not.toContain('"add a blog"');
+    // A confirmed answer that was set aside confirms nothing.
+    const two = analyze({
+      text: 'We need a website. 5 pages.',
+      pointers: [p('what', 'a website'), p('pages', '5 pages')],
+      mode: 'ai',
+      replies: [{ text: 'Make it 8 pages.', pointers: [p('pages', '8 pages')] }],
+    });
+    expect(status(two, 'pages')).toBe('unclear');
+    const eight = analyze({
+      text: 'We need a website. 5 pages.',
+      pointers: [p('what', 'a website'), p('pages', '5 pages')],
+      mode: 'ai',
+      replies: [{ text: 'Make it 8 pages.', pointers: [p('pages', '8 pages')] }],
+      setAside: [item(two, '5 pages').id],
+    });
+    expect(status(eight, 'pages')).toBe('confirmed');
+    expect(item(eight, '5 pages').setAside).toBe(true);
+    expect(checklistText(eight)).toContain('"8 pages"');
+    expect(checklistText(eight)).not.toContain('"5 pages"');
+  });
+
+  it('a pointer made for the reply cannot claim words from the first message', () => {
+    const a = withReply('Sounds good.', [p('content', 'We will send all the text, photos and our logo'), p('hosting', 'we already have a domain')]);
+    expect(a.blocked.filter((b) => b.part === 1)).toHaveLength(2);
+    expect(a.items.filter((i) => i.part === 1)).toHaveLength(0);
+  });
+
+  it('a reply read by keyword rules alone confirms nothing', () => {
+    const a = analyze({ text: bakery.text, pointers: bakery.pointers, mode: 'sample', replies: [{ text: '5 pages is enough.', pointers: [p('pages', '5 pages')], mode: 'rules' }] });
+    expect(item(a, '5 pages').suggestion).toBe(true);
+    expect(status(a, 'pages')).toBe('unclear');
+    expect(item(a, 'About 5 pages').answered).toBe(false);
+  });
+
+  it('a clear "no" in the reply rules out what the first message only hedged', () => {
+    const a = analyze({
+      text: 'We need a website. Online payment if possible.',
+      pointers: [p('what', 'a website'), p('features', 'Online payment')],
+      mode: 'ai',
+      replies: [{ text: 'No online payment.', pointers: [{ decision: 'none', heading: 'constraints', quote: 'No online payment' }] }],
+    });
+    expect(item(a, 'Online payment').ruledOut).toBe(true);
+    expect(a.questions.some((q) => /Online payment/.test(q.text))).toBe(false);
+  });
+
+  it('writes the reply into the brief and the message, each quote with its message', () => {
+    const after = withReply();
+    const brief = briefText(after);
+    expect(brief).toContain("CLIENT'S REPLY (unchanged)");
+    expect(brief).toContain('ORIGINAL REQUEST (unchanged)');
+    expect(brief).toContain('Client said (the reply): "5 pages"');
+    expect(brief).toContain('Earlier wording, answered since (the first message): "About 5 pages"');
+    expect(brief.endsWith(FOOTER)).toBe(true);
+    const msg = messageText(after, { style: 'whatsapp', questions: after.questions.slice(0, 2), hints: false });
+    expect(msg).toContain('Thanks for your reply');
+    expect(checklistText(after)).not.toContain('About 5 pages');
+  });
+
+  it('a reply in a script the word rules cannot read holds back the reply, not the whole brief', () => {
+    const a = analyze({
+      text: 'We need a website. 5 pages.',
+      pointers: [p('what', 'a website'), p('pages', '5 pages')],
+      mode: 'ai',
+      replies: [{ text: 'हमें blog भी चाहिए और budget 20000 है', pointers: [p('features', 'blog'), p('budget', 'budget 20000')] }],
+    });
+    expect(a.english.ok).toBe(false);
+    expect(a.english.why).toMatch(/^The reply: /);
+    expect(status(a, 'what')).toBe('confirmed');
+    expect(status(a, 'pages')).toBe('confirmed');
+    expect(kinds(a, 'blog')).toContain('language');
+    expect(status(a, 'budget')).toBe('unclear');
+  });
+
+  it('rewrites the message to the client after a reply: settled questions go, the new answers are read back', () => {
+    const before = first();
+    const after = withReply();
+    const msg = messageText(after, { style: 'whatsapp', questions: after.questions.slice(0, 5), hints: false });
+    expect(msg).toContain('Thanks for your reply');
+    // The three questions the reply settled are gone.
+    for (const q of before.questions.filter((x) => x.blocker && /5 pages|next Friday|call it finished/.test(x.text))) expect(msg).not.toContain(q.text);
+    expect(msg).not.toContain('Which calendar date is that?');
+    expect(msg).not.toContain('What must be working');
+    // What is still open is asked, with both answers quoted.
+    expect(msg).toContain('Your first message says "Do not add a blog" and your reply says "add a blog". Which one should I go with?');
+    expect(msg).toContain('What is the exact budget figure?');
+    // The read-back leads with what the reply said.
+    expect(msg).toContain('"5 pages"');
+    expect(msg).toContain('"live by 20 December 2026"');
+    expect(msg).not.toContain('"About 5 pages"');
+  });
+
+  it('handles a second reply the same way', () => {
+    const a = analyze({
+      text: bakery.text,
+      pointers: bakery.pointers,
+      mode: 'sample',
+      replies: [
+        { text: bakery.reply!.text, pointers: bakery.reply!.pointers, mode: 'sample' },
+        { text: 'Budget is 25,000 final.', pointers: [p('budget', 'Budget is 25,000')], mode: 'ai' },
+      ],
+    });
+    expect(a.parts.map((x) => x.name)).toEqual(['the first message', 'reply 1', 'reply 2']);
+    expect(status(a, 'budget')).toBe('confirmed');
+    expect(item(a, 'Budget is around 25,000').answered).toBe(true);
+  });
+});
+
+describe('Hinglish: Hindi words in English letters get their own word rules', () => {
+  const hi = (text: string, pointers: Pointer[]) => run(text, pointers);
+
+  it('switches the Hindi lists on for a Hinglish message and off again afterwards', () => {
+    const a = hi('Bhai ek website chahiye jaldi, 5 pages ka, budget kam hai.', [p('what', 'website'), p('pages', '5 pages'), p('deadline', 'jaldi'), p('budget', 'budget kam hai')]);
+    expect(a.english.ok).toBe(true);
+    expect(a.hinglish.length).toBeGreaterThan(1);
+    expect(status(a, 'what')).toBe('confirmed');
+    expect(status(a, 'pages')).toBe('confirmed');
+    expect(kinds(a, 'jaldi')).toContain('vague');
+    expect(kinds(a, 'budget kam hai')).toContain('vague');
+    // An English message straight after it is read by the English lists only.
+    const english = run('We sell yoga mat sets. We need a website.', [p('what', 'a website')]);
+    expect(english.hinglish).toEqual([]);
+    expect(status(english, 'what')).toBe('confirmed');
+  });
+
+  it('reads "nahi chahiye" after the thing as the client ruling it out', () => {
+    const a = hi('Mujhe website chahiye. 5 pages honge. Blog nahi chahiye.', [p('what', 'website'), p('pages', '5 pages'), p('features', 'Blog')]);
+    expect(a.items.find((i) => i.limit)?.quote).toBe('Blog nahi chahiye');
+    expect(item(a, 'Blog').ruledOut).toBe(true);
+    expect(status(a, 'pages')).toBe('confirmed');
+    const mat = hi('Website chahiye mujhe. Online payment mat rakho abhi.', [p('what', 'Website'), p('features', 'Online payment')]);
+    expect(item(mat, 'Online payment').label).toBe('unclear');
+  });
+
+  it('holds back hedges and put-offs: shayad, baad mein, dekhte hain', () => {
+    const a = hi('Website chahiye hume. Online payment shayad baad mein. Blog ka dekhte hain.', [p('what', 'Website'), p('features', 'Online payment'), p('features', 'Blog')]);
+    expect(kinds(a, 'Online payment')).toEqual(expect.arrayContaining(['hedge']));
+    expect(kinds(a, 'Blog')).toContain('deferral');
+    expect(status(a, 'features')).toBe('unclear');
+    expect(status(a, 'what')).toBe('confirmed');
+  });
+
+  it('keeps "not now" on the thing it stands beside', () => {
+    const a = hi('App banwana hai mujhe. Android pe chahiye, iPhone abhi nahi.', [p('what', 'App'), p('platforms', 'Android'), p('platforms', 'iPhone')]);
+    expect(item(a, 'Android').label).toBe('confirmed');
+    expect(item(a, 'iPhone').label).toBe('unclear');
+  });
+
+  it('never works out a Hinglish date either: kal, agle hafte, 10 din me, Diwali se pehle', () => {
+    for (const when of ['kal tak', 'agle hafte tak', '10 din me', 'Diwali se pehle', 'is mahine ke end tak']) {
+      const text = `Mujhe website chahiye, ${when} de dena bhai.`;
+      const a = hi(text, [p('what', 'website'), p('deadline', when)]);
+      expect(status(a, 'deadline'), when).toBe('unclear');
+      expect(kinds(a, when), when).toContain('relative-date');
+    }
+    const fixed = hi('Mujhe website chahiye, 20 December 2026 tak de dena bhai.', [p('deadline', '20 December 2026 tak')]);
+    expect(status(fixed, 'deadline')).toBe('confirmed');
+  });
+
+  it('flags Hinglish ranges and rough numbers', () => {
+    const a = hi('Logo banana hai mere cafe ke liye. Do teen options bhej dena. Budget lagbhag 5000 hai.', [p('what', 'Logo'), p('concepts', 'Do teen options'), p('budget', 'Budget lagbhag 5000')]);
+    expect(a.kind).toBe('brand');
+    expect(kinds(a, 'Do teen options')).toContain('range');
+    expect(kinds(a, 'Budget lagbhag 5000')).toContain('approx');
+    const b = hi('Website chahiye bhai, budget 20k ke around hai.', [p('budget', 'budget 20k')]);
+    expect(kinds(b, 'budget 20k')).toContain('approx');
+    const c = hi('Website chahiye bhai, budget 20 hazaar hai.', [p('budget', 'budget 20 hazaar')]);
+    expect(status(c, 'budget')).toBe('confirmed');
+  });
+
+  it('treats a Hinglish question about the project as a question, and a price request as a request', () => {
+    const q = hi('Website chahiye mujhe. Kya blog bhi ho sakta hai?', [p('what', 'Website'), p('features', 'blog')]);
+    expect(item(q, 'blog').label).toBe('unclear');
+    const r = hi('Kya aap website bana sakte ho mere liye?', [p('what', 'website')]);
+    expect(status(r, 'what')).toBe('confirmed');
+  });
+
+  it('switches the Hindi lists on for one Hindi caution word in an English sentence', () => {
+    const a = hi('I need a logo for my shop. 3 options. Budget 5000 ke around.', [p('what', 'a logo'), p('concepts', '3 options'), p('budget', 'Budget 5000 ke around')]);
+    expect(a.hinglish).toEqual(['ke']);
+    expect(status(a, 'budget')).toBe('unclear');
+    expect(kinds(a, 'Budget 5000 ke around')).toContain('approx');
+    expect(status(a, 'concepts')).toBe('confirmed');
+    const b = hi('We need a website with a blog shayad, and 5 pages.', [p('features', 'a blog'), p('pages', '5 pages')]);
+    expect(item(b, 'a blog').label).toBe('unclear');
+    // One word that is also English does not: "a mere 5 pages".
+    expect(run('We need a mere 5 pages for the launch site.', [p('pages', '5 pages')]).hinglish).toEqual([]);
+    expect(run('The app must run on the iPhone SE as well.', [p('platforms', 'iPhone SE')]).hinglish).toEqual([]);
+  });
+
+  it('lets a Hindi "nahi" rule out what stands before it, and not what comes after the next comma', () => {
+    const a = hi('Website chahiye mujhe. Itna nahi, 20k tak hi budget hai.', [p('what', 'Website'), p('budget', '20k tak hi budget')]);
+    expect(item(a, '20k tak hi budget').label).toBe('confirmed');
+    // What stands BEFORE the "nahi" is ruled out, however long the list is.
+    const b = hi('Website chahiye mujhe. Blog, login, payment nahi chahiye.', [p('what', 'Website'), p('features', 'Blog'), p('features', 'login')]);
+    expect(item(b, 'Blog').label).toBe('unclear');
+    expect(item(b, 'login').label).toBe('unclear');
+  });
+
+  it('reads "nahi chahiye abhi" as not needed for now, which keeps it open', () => {
+    const a = hi('Website chahiye mujhe. Online payment nahi chahiye abhi.', [p('what', 'Website'), p('features', 'Online payment')]);
+    expect(item(a, 'Online payment').ruledOut).toBe(false);
+    expect(kinds(a, 'Online payment')).toContain('hedge');
+    const b = hi('Logo chahiye bhai. Files sab formats me de dena.', [p('what', 'Logo'), p('formats', 'sab formats')]);
+    expect(status(b, 'formats')).toBe('unclear');
+  });
+
+  it('leaves the list open on "wagairah"', () => {
+    const a = hi('Website chahiye jisme Home, About, Contact wagairah pages ho.', [p('pages', 'Home, About, Contact')]);
+    expect(kinds(a, 'Home, About, Contact')).toContain('open-list');
+  });
+});
+
+describe('a pasted WhatsApp chat: only the client\'s own lines are read', () => {
+  const chat = [
+    '12/12/26, 10:15 pm - Riya Bakes: Hi, website chahiye mere bakery ke liye',
+    '12/12/26, 10:16 pm - Riya Bakes: 5-6 pages, online order bhi',
+    '12/12/26, 10:17 pm - Saachi: Sure! Kitne pages chahiye exactly? Blog bhi add kar du?',
+    '12/12/26, 10:18 pm - Riya Bakes: 6 pages final',
+    'blog nahi chahiye',
+    '12/12/26, 10:19 pm - Saachi: Budget 30000 lagega',
+    '12/12/26, 10:21 pm - Riya Bakes: budget 20k ke around hai',
+    '12/12/26, 10:22 pm - Riya Bakes: 20 December tak chahiye',
+  ].join('\n');
+  const pointers: Pointer[] = [
+    p('what', 'website'), p('pages', '5-6 pages'), p('features', 'online order'), p('pages', '6 pages'),
+    { decision: 'none', heading: 'constraints', quote: 'blog nahi chahiye' }, p('features', 'blog'),
+    p('budget', 'Budget 30000'), p('budget', 'budget 20k ke around'), p('deadline', '20 December tak'),
+  ];
+
+  it('recognises the senders and the times in the three common layouts', async () => {
+    const { readChat } = await import('./chat');
+    const android = readChat(chat)!;
+    expect(android.senders.map((x) => x.name)).toEqual(['Riya Bakes', 'Saachi']);
+    expect(android.client).toBe('Riya Bakes');
+    expect(android.turns.map((t) => t.time)).toEqual(['10:15 pm', '10:18 pm', '10:21 pm']);
+    const iphone = readChat('[12/12/26, 10:15:03 PM] Riya: I need a logo for my cafe\n[12/12/26, 10:15:40 PM] Saachi: Sure, how many options?\n[12/12/26, 10:16:10 PM] Riya: 3 options. PNG and SVG files.')!;
+    expect(iphone.client).toBe('Riya');
+    expect(iphone.turns).toHaveLength(2);
+    const web = readChat('[10:15 pm, 12/12/2026] Riya: App chahiye tiffin service ke liye\n[10:16 pm, 12/12/2026] Dev Studio: Android ya iPhone?\n[10:17 pm, 12/12/2026] Riya: Android first')!;
+    expect(web.senders).toHaveLength(2);
+    expect(web.turns.map((t) => t.time)).toEqual(['10:15 pm', '10:17 pm']);
+    // An ordinary message is not a chat, even when it holds a date and a colon.
+    expect(readChat('Hi, I need a website. Launch: 12/12/26, 10:15 pm. Budget: 20k')).toBeNull();
+    expect(readChat('Notes from the call\n12/12/26, 10:15 pm - Riya: hello')).toBeNull();
+  });
+
+  it('uses only the client\'s lines as the source, and blocks a quote from the other person', () => {
+    const a = run(chat, pointers);
+    expect(a.parts[0].chat?.client).toBe('Riya Bakes');
+    expect(a.blocked.map((b) => b.pointer.quote)).toEqual(['Budget 30000']);
+    expect(a.masked).not.toContain('Saachi');
+    expect(a.masked).not.toContain('30000');
+    expect(a.masked).not.toContain('10:15');
+    expect(a.masked).toContain('website chahiye mere bakery ke liye');
+    for (const it of a.items) expect(a.outside.some((o) => o.start < it.end && it.start < o.end)).toBe(false);
+  });
+
+  it('never lets a quote run across a chat header', () => {
+    const a = run(chat, [p('pages', 'online order bhi 6 pages final')]);
+    expect(a.items.some((i) => i.decision === 'pages')).toBe(false);
+    expect(a.blocked).toHaveLength(1);
+    for (const it of a.items) expect(it.quote).not.toMatch(/10:1\d|Riya|Saachi/);
+  });
+
+  it('does not let the user link the other person\'s words either', () => {
+    const at = chat.indexOf('Budget 30000');
+    const a = run(chat, [], { userLinks: [{ decision: 'budget', start: at, end: at + 'Budget 30000'.length }] });
+    expect(a.items.filter((i) => i.origin === 'user')).toHaveLength(0);
+    expect(status(a, 'budget')).toBe('missing');
+  });
+
+  it('reads the chat as a conversation: a later clear line settles an earlier vague one', () => {
+    const a = run(chat, pointers);
+    expect(a.turns.map((t) => t.name)).toEqual(['the 10:15 pm message', 'the 10:18 pm message', 'the 10:21 pm message']);
+    expect(status(a, 'pages')).toBe('confirmed');
+    expect(item(a, '5-6 pages').answered).toBe(true);
+    expect(item(a, '6 pages').label).toBe('confirmed');
+    expect(item(a, 'blog').ruledOut).toBe(true);
+    expect(status(a, 'budget')).toBe('unclear');
+    expect(status(a, 'deadline')).toBe('confirmed');
+  });
+
+  it('shows two clear answers in one chat as two answers, naming both times', () => {
+    const text = '[12/12/26, 10:15:03 PM] Riya: I need a logo for my cafe. 3 options please.\n[12/12/26, 10:15:40 PM] Saachi: Sure\n[12/12/26, 10:20:10 PM] Riya: Make it 5 options.';
+    const a = run(text, [p('what', 'a logo'), p('concepts', '3 options'), p('concepts', '5 options')]);
+    expect(status(a, 'concepts')).toBe('unclear');
+    expect(a.questions.map((q) => q.text)).toContain('Your 10:15 pm message says "3 options" and your 10:20 pm message says "5 options". Which one should I go with?');
+  });
+
+  it('reads the other person instead when the user says they are the client', () => {
+    const a = run(chat, [p('budget', 'Budget 30000'), p('what', 'website')], { client: 'Saachi' });
+    expect(a.parts[0].chat).toMatchObject({ client: 'Saachi', guessed: false });
+    expect(item(a, 'Budget 30000').label).toBe('confirmed');
+    expect(a.blocked.map((b) => b.pointer.quote)).toEqual(['website']);
+  });
+
+  it('reads a chat whose client is an unsaved phone number, and sends neither the number nor the other person', async () => {
+    const { readChat } = await import('./chat');
+    const { textForAI } = await import('./sent');
+    const text = [
+      '14/12/26, 9:02 am - +91 98201 44510: Hi, need a website for my shop',
+      '14/12/26, 9:03 am - Dev Studio: Sure, kitne pages chahiye?',
+      '14/12/26, 9:05 am - +91 98201 44510: 5 pages. Call me on 98201 44510 after 6',
+    ].join('\n');
+    const read = readChat(text)!;
+    expect(read.senders.map((x) => x.name)).toEqual(['+91 98201 44510', 'Dev Studio']);
+    expect(read.client).toBe('+91 98201 44510');
+    const sent = textForAI(text);
+    expect(sent).not.toContain('98201');
+    expect(sent).not.toContain('Dev Studio');
+    expect(sent).not.toContain('kitne pages');
+    expect(sent).toContain('need a website for my shop');
+    expect(sent).toContain('5 pages. Call me on [phone');
+    const a = run(text, [p('what', 'a website'), p('pages', '5 pages'), p('pages', 'kitne pages')]);
+    expect(a.parts[0].chat?.client).toBe('+91 98201 44510');
+    expect(status(a, 'what')).toBe('confirmed');
+    expect(status(a, 'pages')).toBe('confirmed');
+    expect(a.blocked.map((b) => b.pointer.quote)).toEqual(['kitne pages']);
+  });
+
+  it('skips the lines WhatsApp writes itself: media, deleted and edited marks, the encryption notice', async () => {
+    const { textForAI } = await import('./sent');
+    const text = [
+      '12/12/26, 6:39 pm - Messages and calls are end-to-end encrypted. Only people in this chat can read, listen to, or share them.',
+      '12/12/26, 6:40 pm - Meera: <Media omitted>',
+      '12/12/26, 6:40 pm - Meera: This message was deleted',
+      '12/12/26, 6:41 pm - Meera: I need a logo, 3 options <This message was edited>',
+      '12/12/26, 6:42 pm - Aarav: image omitted',
+    ].join('\n');
+    expect(textForAI(text)).toBe('I need a logo, 3 options');
+    const a = run(text, [p('what', 'a logo'), p('concepts', '3 options'), p('none', 'Media omitted'), p('none', 'This message was deleted'), p('none', 'end-to-end encrypted')]);
+    expect(a.blocked).toHaveLength(3);
+    expect(status(a, 'concepts')).toBe('confirmed');
+    for (const it of a.items) expect(it.quote).not.toMatch(/omitted|deleted|edited|encrypted/);
+  });
+
+  it('keeps a plain message exactly as it was: one part, one turn, nothing outside', () => {
+    const a = run('We need a website. 5 pages.', [p('what', 'a website'), p('pages', '5 pages')]);
+    expect(a.parts).toHaveLength(1);
+    expect(a.turns).toHaveLength(1);
+    expect(a.outside).toEqual([]);
+    expect(a.items.every((i) => i.part === 0 && i.turn === 0 && !i.answered)).toBe(true);
   });
 });
