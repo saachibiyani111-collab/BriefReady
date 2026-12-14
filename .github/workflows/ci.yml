@@ -1,0 +1,25 @@
+name: tests
+
+on:
+  push:
+    branches: [main, round-3]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Automated tests
+        run: npm test
+      - name: Type-check and production build
+        run: npm run build
+      - name: The numbers of both test sets
+        run: npm run eval
+      - name: Odd inputs (nothing may fail, nothing may hang)
+        run: npm run fuzz
