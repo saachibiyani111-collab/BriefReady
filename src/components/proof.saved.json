@@ -1,0 +1,68 @@
+{
+  "text": "Build a modern website quickly",
+  "segs": [
+    {
+      "start": 0,
+      "end": 8,
+      "cls": ""
+    },
+    {
+      "start": 8,
+      "end": 14,
+      "cls": "unclear"
+    },
+    {
+      "start": 14,
+      "end": 15,
+      "cls": ""
+    },
+    {
+      "start": 15,
+      "end": 22,
+      "cls": "confirmed"
+    },
+    {
+      "start": 22,
+      "end": 23,
+      "cls": ""
+    },
+    {
+      "start": 23,
+      "end": 30,
+      "cls": "unclear"
+    }
+  ],
+  "notes": [
+    {
+      "id": "design:8:14",
+      "quote": "modern",
+      "label": "unclear",
+      "name": "Design references",
+      "reason": "\"modern\" is a vague word. It can mean one thing to you and another to the client."
+    },
+    {
+      "id": "what:15:22",
+      "quote": "website",
+      "label": "confirmed",
+      "name": "What is being made",
+      "reason": "The client said this, in these words."
+    },
+    {
+      "id": "deadline:23:30",
+      "quote": "quickly",
+      "label": "unclear",
+      "name": "Deadline",
+      "reason": "\"quickly\" is a vague word. It can mean one thing to you and another to the client."
+    }
+  ],
+  "missing": [
+    "Pages",
+    "Features",
+    "Who provides the content",
+    "Definition of done",
+    "Budget",
+    "Revisions",
+    "Hosting and domain"
+  ],
+  "verdict": "Not ready: 5 things to settle before you give a price"
+}

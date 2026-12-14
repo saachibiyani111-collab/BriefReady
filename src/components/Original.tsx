@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Analysis, ChecklistKind, DecisionSlot, Heading, Item, Span } from '../core/types';
 import { HEADINGS, HEADING_NAMES, decisionName, listFor } from '../core/catalog';
 import { findPrivateSpans } from '../core/guards';
+import { textForAI } from '../core/sent';
 import { clip } from '../core/text';
 
 interface Seg {
@@ -10,12 +11,14 @@ interface Seg {
   ids: string[];
   cls: string;
   masked: boolean;
+  /** Not the client's own words: a chat header, or the other person's line. */
+  outside: boolean;
 }
 
-/** Cut the message into runs, so overlapping items can each be highlighted. */
-export function segments(text: string, marks: Item[], masks: Span[]): Seg[] {
+/** Cut the message into runs, so overlapping items can each be highlighted. `cuts` are places a run may never cross. */
+export function segments(text: string, marks: Item[], masks: Span[], cuts: Span[] = []): Seg[] {
   const points = new Set<number>([0, text.length]);
-  for (const m of [...marks, ...masks]) {
+  for (const m of [...marks, ...masks, ...cuts]) {
     points.add(Math.max(0, Math.min(text.length, m.start)));
     points.add(Math.max(0, Math.min(text.length, m.end)));
   }
@@ -27,7 +30,8 @@ export function segments(text: string, marks: Item[], masks: Span[]): Seg[] {
     if (end <= start) continue;
     const cover = marks.filter((m) => m.start <= start && end <= m.end);
     // An item the client ruled out takes the colour of the limit it sits in.
-    const shown = cover.filter((m) => !m.ruledOut);
+    // A line a later message answered is history: it keeps a quiet mark, not a warning.
+    const shown = cover.filter((m) => !m.ruledOut && !m.answered);
     const cls =
       shown.length === 0
         ? cover.length ? 'suggest' : ''
@@ -36,7 +40,14 @@ export function segments(text: string, marks: Item[], masks: Span[]): Seg[] {
           : shown.every((m) => m.suggestion)
             ? 'suggest'
             : 'confirmed';
-    out.push({ start, end, ids: cover.map((m) => m.id), cls, masked: masks.some((m) => m.start <= start && end <= m.end) });
+    out.push({
+      start,
+      end,
+      ids: cover.map((m) => m.id),
+      cls,
+      masked: masks.some((m) => m.start <= start && end <= m.end),
+      outside: cuts.some((m) => m.start <= start && end <= m.end && (m as { outside?: boolean }).outside === true),
+    });
   }
   return out;
 }
@@ -72,9 +83,15 @@ export function Original({ analysis, hidden, active, onPick, onLink }: Props) {
   const [sel, setSel] = useState<Span | null>(null);
   const [target, setTarget] = useState<string>('what');
   const [showSent, setShowSent] = useState(false);
+  const [note, setNote] = useState('');
   const kind: ChecklistKind = analysis.kind;
+  const { parts, outside } = analysis;
   const masks = useMemo<Span[]>(() => [...findPrivateSpans(text), ...hidden], [text, hidden]);
-  const segs = useMemo(() => segments(text, [...analysis.items, ...analysis.wording], masks), [text, analysis.items, analysis.wording, masks]);
+  const segs = useMemo(
+    () => segments(text, [...analysis.items, ...analysis.wording], masks, [...parts, ...outside.map((o) => ({ ...o, outside: true }))]),
+    [text, analysis.items, analysis.wording, masks, parts, outside],
+  );
+  const partTitle = (index: number): string => (index === 0 ? 'First message' : parts.length === 2 ? 'The client’s reply' : `Reply ${index}`);
 
   useEffect(() => {
     if (!active || !ref.current) return;
@@ -95,9 +112,19 @@ export function Original({ analysis, hidden, active, onPick, onLink }: Props) {
     let end = positionOf(range.endContainer, range.endOffset);
     if (start === null || end === null) return;
     if (start > end) [start, end] = [end, start];
+    // A link stays inside one message, and inside the client's own words.
+    const home = parts.find((p) => start! >= p.start && start! < p.end);
+    if (home) end = Math.min(end, home.end);
     while (start < end && /\s/.test(text[start])) start++;
     while (end > start && /\s/.test(text[end - 1])) end--;
-    if (end > start) setSel({ start, end });
+    if (end <= start) return;
+    if (outside.some((o) => o.start < end! && start! < o.end)) {
+      setSel(null);
+      setNote('Only the client’s own words can be linked. The greyed-out parts are the other person’s lines, or the chat’s dates, times and names.');
+      return;
+    }
+    setNote('');
+    setSel({ start, end });
   };
 
   const link = () => {
@@ -112,37 +139,47 @@ export function Original({ analysis, hidden, active, onPick, onLink }: Props) {
   return (
     <section className="card original-card" aria-label="Original message">
       <header className="card-head">
-        <h2>Original message</h2>
+        <h2>{parts.length > 1 ? 'The conversation' : parts[0].chat ? 'Original chat' : 'Original message'}</h2>
         <span className="unchanged">unchanged</span>
       </header>
-      <div className="original" ref={ref} onMouseUp={readSelection} onKeyUp={readSelection} onTouchEnd={readSelection}>
-        {segs.map((s) =>
-          s.cls ? (
-            <mark
-              key={s.start}
-              data-s={s.start}
-              data-ids={s.ids.join(' ')}
-              className={`${s.cls}${s.masked ? ' masked' : ''}${active && s.ids.includes(active) ? ' active' : ''}`}
-              tabIndex={0}
-              title="Show why these words have this label"
-              onClick={() => {
-                if (window.getSelection()?.isCollapsed !== false) onPick(s.ids[0]);
-              }}
-              onKeyDown={(e) => {
-                if (e.key !== 'Enter' && e.key !== ' ') return;
-                e.preventDefault();
-                onPick(s.ids[0]);
-              }}
-            >
-              {text.slice(s.start, s.end)}
-            </mark>
-          ) : (
-            <span key={s.start} data-s={s.start} className={s.masked ? 'masked' : undefined}>
-              {text.slice(s.start, s.end)}
-            </span>
-          ),
-        )}
+      <div className="original-wrap" ref={ref} onMouseUp={readSelection} onKeyUp={readSelection} onTouchEnd={readSelection}>
+        {parts.map((part) => (
+          <div className="part" key={part.index} id={`part-${part.index}`}>
+            {parts.length > 1 && <h3 className="part-name">{partTitle(part.index)}</h3>}
+            <div className="original">
+              {segs
+                .filter((x) => x.start >= part.start && x.end <= part.end)
+                .map((x) =>
+                  x.cls ? (
+                    <mark
+                      key={x.start}
+                      data-s={x.start}
+                      data-ids={x.ids.join(' ')}
+                      className={`${x.cls}${x.masked ? ' masked' : ''}${active && x.ids.includes(active) ? ' active' : ''}`}
+                      tabIndex={0}
+                      title="Show why these words have this label"
+                      onClick={() => {
+                        if (window.getSelection()?.isCollapsed !== false) onPick(x.ids[0]);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Enter' && e.key !== ' ') return;
+                        e.preventDefault();
+                        onPick(x.ids[0]);
+                      }}
+                    >
+                      {text.slice(x.start, x.end)}
+                    </mark>
+                  ) : (
+                    <span key={x.start} data-s={x.start} className={x.outside ? 'outside' : x.masked ? 'masked' : undefined}>
+                      {text.slice(x.start, x.end)}
+                    </span>
+                  ),
+                )}
+            </div>
+          </div>
+        ))}
       </div>
+      {note && <p className="hint-line">{note}</p>}
 
       {sel ? (
         <div className="linker" role="group" aria-label="Link the selected words">
@@ -179,6 +216,13 @@ export function Original({ analysis, hidden, active, onPick, onLink }: Props) {
       ) : (
         <p className="tip">
           <b>Tip:</b> select any words above to link them to a decision yourself. Click a highlight to see why it has its label.
+          {parts.some((x) => x.chat) && (
+            <>
+              {' '}
+              A one-word answer such as &ldquo;haan&rdquo; or &ldquo;5&rdquo; is not read, because the question it answers is the other
+              person&rsquo;s. Select it and link it yourself.
+            </>
+          )}
         </p>
       )}
 
@@ -189,7 +233,7 @@ export function Original({ analysis, hidden, active, onPick, onLink }: Props) {
         <li>
           <mark className="unclear">? Unclear</mark>
         </li>
-        {analysis.mode === 'rules' && (
+        {parts.some((x) => x.mode === 'rules') && (
           <li>
             <mark className="suggest">{'–'} Keyword match</mark>
           </li>
@@ -199,12 +243,23 @@ export function Original({ analysis, hidden, active, onPick, onLink }: Props) {
             <span className="masked">hidden from the AI</span>
           </li>
         )}
+        {outside.length > 0 && (
+          <li>
+            <span className="outside">not the client&rsquo;s words</span>
+          </li>
+        )}
       </ul>
 
       <button type="button" className="linklike sent-toggle" onClick={() => setShowSent(!showSent)} aria-expanded={showSent}>
-        {showSent ? 'Hide' : 'Show'} exactly what {analysis.mode === 'ai' ? 'was' : 'would be'} sent to the AI
+        {showSent ? 'Hide' : 'Show'} exactly what {parts.every((x) => x.mode === 'ai') ? 'was' : 'would be'} sent to the AI
       </button>
-      {showSent && <pre className="sent">{analysis.masked}</pre>}
+      {showSent &&
+        parts.map((part) => (
+          <div key={part.index}>
+            {parts.length > 1 && <p className="muted tiny sent-name">{partTitle(part.index)} (its own call):</p>}
+            <pre className="sent">{textForAI(text.slice(part.start, part.end), part.index === 0 ? hidden : [], part.chat?.client)}</pre>
+          </div>
+        ))}
     </section>
   );
 }

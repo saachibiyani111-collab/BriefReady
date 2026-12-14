@@ -3,9 +3,10 @@ import type { Span } from '../core/types';
 import { SAMPLES, type Sample } from '../core/samples';
 import { findPrivateSpans } from '../core/guards';
 import { analyze } from '../core/analyze';
+import { readChat } from '../core/chat';
 import { clip } from '../core/text';
 import { MAX_CHARS } from '../api';
-import type { Session } from '../store';
+import { inputOf, type Session } from '../store';
 import { Lock, Method, Progress } from './bits';
 import { ProofSheet } from './ProofSheet';
 
@@ -15,6 +16,9 @@ interface Props {
   hidden: Span[];
   setHidden: (h: Span[]) => void;
   busy: boolean;
+  /** In a pasted chat: whose lines are the client's. Unset = the tool's own pick. */
+  client: string | undefined;
+  setClient: (name: string | undefined) => void;
   onCheck: () => void;
   onSample: (s: Sample) => void;
   saved: Session[];
@@ -22,11 +26,15 @@ interface Props {
   onDelete: (id: string) => void;
 }
 
-const headlineOf = (s: Session): string =>
-  analyze({ text: s.text, pointers: s.pointers, mode: s.mode, hidden: s.hidden, userLinks: s.userLinks, removed: s.removed, added: s.added, kind: s.kind })
-    .verdict.headline;
+/**
+ * The order of the sample buttons: first one of each thing the tool can read (a message with its reply,
+ * a chat, an app, a logo), then the three harder messages.
+ */
+const SAMPLE_ORDER = ['bakery', 'chat', 'app', 'logo', 'short', 'contradict', 'orders'];
 
-export function Start({ draft, setDraft, hidden, setHidden, busy, onCheck, onSample, saved, onOpen, onDelete }: Props) {
+const headlineOf = (s: Session): string => analyze(inputOf(s)).verdict.headline;
+
+export function Start({ draft, setDraft, hidden, setHidden, client, setClient, busy, onCheck, onSample, saved, onOpen, onDelete }: Props) {
   const box = useRef<HTMLTextAreaElement>(null);
   const [hint, setHint] = useState('');
   const priv = findPrivateSpans(draft);
@@ -34,6 +42,9 @@ export function Start({ draft, setDraft, hidden, setHidden, busy, onCheck, onSam
   const phones = priv.filter((p) => p.kind === 'phone').length;
   const tooLong = draft.length > MAX_CHARS;
   const empty = draft.trim().length === 0;
+  // A pasted WhatsApp chat has two voices. Say whose lines will be read, before anything is sent.
+  const chat = empty ? null : readChat(draft, client);
+  const others = chat ? chat.senders.filter((x) => x.name !== chat.client) : [];
 
   const tryCheck = () => {
     if (empty) {
@@ -66,7 +77,8 @@ export function Start({ draft, setDraft, hidden, setHidden, busy, onCheck, onSam
           <h1>Check a client&rsquo;s request before you give a price</h1>
           <p className="lead">
             Paste the message a client sent you. BriefReady shows what is <b>confirmed</b>, what is <b>unclear</b> and what is{' '}
-            <b>missing</b>, in the client&rsquo;s own words, and gives you the questions to send back. It never fills a gap with a guess.
+            <b>missing</b>, in the client&rsquo;s own words, and gives you the questions to send back. When the client replies, paste the
+            reply and the brief is updated. It never fills a gap with a guess.
           </p>
 
           <div className="paste">
@@ -80,6 +92,7 @@ export function Start({ draft, setDraft, hidden, setHidden, busy, onCheck, onSam
               onChange={(e) => {
                 setDraft(e.target.value);
                 if (hidden.length) setHidden([]);
+                if (client !== undefined) setClient(undefined);
                 setHint('');
               }}
               onKeyDown={(e) => {
@@ -88,8 +101,8 @@ export function Start({ draft, setDraft, hidden, setHidden, busy, onCheck, onSam
                   tryCheck();
                 }
               }}
-              placeholder="Paste the request here, exactly as the client wrote it."
-              rows={5}
+              placeholder="Paste the request here, exactly as the client wrote it. English, Hinglish or a WhatsApp chat."
+              rows={4}
               spellCheck={false}
               autoFocus={typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches}
             />
@@ -102,6 +115,33 @@ export function Start({ draft, setDraft, hidden, setHidden, busy, onCheck, onSam
               </button>
             </div>
             {hint && <p className="hint-line">{hint}</p>}
+            {chat && (
+              <div className="chat-note" role="status">
+                <p>
+                  <b>This is a WhatsApp chat.</b>{' '}
+                  {chat.senders.length === 1 ? (
+                    <>
+                      Only <b>{chat.client}</b> wrote in it. The dates, times and names are left out.
+                    </>
+                  ) : (
+                    <>
+                      Only <b>{chat.client}</b>&rsquo;s lines will be read as the client&rsquo;s words. Everything{' '}
+                      {others.map((x) => x.name).join(' and ')} wrote, and every date, time and name, is left out and can never be quoted.
+                    </>
+                  )}
+                </p>
+                {others.length > 0 && (
+                  <p className="chat-switch">
+                    <span className="muted">Is the client someone else?</span>
+                    {others.map((x) => (
+                      <button type="button" key={x.name} className="ghost small" onClick={() => setClient(x.name)}>
+                        The client is {x.name}
+                      </button>
+                    ))}
+                  </p>
+                )}
+              </div>
+            )}
             {hidden.length > 0 && (
               <p className="hidden-list">
                 Hidden from the AI:{' '}
@@ -132,17 +172,20 @@ export function Start({ draft, setDraft, hidden, setHidden, busy, onCheck, onSam
           <div className="samples">
             <h2>No request at hand? Try a sample</h2>
             <div className="sample-grid">
-              {SAMPLES.map((s) => (
-                <button type="button" key={s.id} className="sample" onClick={() => onSample(s)} disabled={busy}>
-                  <strong>{s.label}</strong>
-                  <span>{s.blurb}</span>
-                </button>
-              ))}
+              {SAMPLE_ORDER.map((id) => SAMPLES.find((x) => x.id === id))
+                .filter((x): x is Sample => Boolean(x))
+                .map((s) => (
+                  <button type="button" key={s.id} className="sample" onClick={() => onSample(s)} disabled={busy}>
+                    <strong>{s.label}</strong>
+                    <span>{s.blurb}</span>
+                  </button>
+                ))}
             </div>
             <div className="small-print">
               <p className="muted tiny">
                 Samples open at once with a saved set of AI pointers, so they work even when the AI is busy. Most of them include one
-                claim that is not in the message, so you can see it being blocked.
+                claim that is not in the message, so you can see it being blocked. The bakery sample also has a reply from the client
+                to add.
               </p>
               <p className="privacy">
               <Lock />
@@ -174,7 +217,10 @@ export function Start({ draft, setDraft, hidden, setHidden, busy, onCheck, onSam
             {saved.map((s) => (
               <li key={s.id}>
                 <button type="button" className="saved-open" onClick={() => onOpen(s)}>
-                  <span className="saved-text">&ldquo;{clip(s.text, 80)}&rdquo;</span>
+                  <span className="saved-text">
+                    &ldquo;{clip(s.text, 80)}&rdquo;
+                    {s.replies?.length ? <span className="saved-replies"> + {s.replies.length === 1 ? 'the reply' : `${s.replies.length} replies`}</span> : null}
+                  </span>
                   <span className="saved-verdict">{headlineOf(s)}</span>
                 </button>
                 <button type="button" className="ghost small" onClick={() => onDelete(s.id)} aria-label="Delete this saved check">

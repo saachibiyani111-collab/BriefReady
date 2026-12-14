@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
-import type { Analysis, DecisionId, DecisionSlot, DecisionState, Heading, Item, Question, Span } from '../core/types';
-import { DECISIONS, HEADINGS, HEADING_NAMES, decisionName } from '../core/catalog';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Analysis, ChecklistKind, DecisionId, DecisionSlot, DecisionState, Heading, Item, Question, Span } from '../core/types';
+import { HEADINGS, HEADING_NAMES, KINDS, KIND_NAMES, decisionName, infoFor, listFor } from '../core/catalog';
 import { briefText, checklistRows, checklistText, messageText } from '../core/output';
 import { clip } from '../core/text';
 import { sanitisePointers } from '../core/analyze';
+import { SAMPLES } from '../core/samples';
 import { copyText } from '../api';
-import { newId, type Session } from '../store';
+import { newId, type Reply, type Session } from '../store';
 import { ItemChip, Meter, StatusChip } from './bits';
+import { Changes, ReplyBox, TwoAnswers, pairsOf, type Pair } from './Conversation';
 import { Original } from './Original';
 
 type Patch = (s: Session) => Partial<Session>;
@@ -17,6 +19,12 @@ interface Props {
   update: (patch: Patch) => void;
   onBack: () => void;
   onLive: () => void;
+  /** In a pasted chat: read another person's lines as the client's. */
+  onClient: (name: string) => void;
+  onReply: (text: string, saved?: Reply['pointers']) => void;
+  onRetryReply: (id: string) => void;
+  onRemoveReply: () => void;
+  onUndoChoice: (ask: string) => void;
   busy: boolean;
 }
 
@@ -41,21 +49,27 @@ function ItemRow({
   conflictShownAbove?: boolean;
 }) {
   const reasons = item.reasons.filter((r) => !(conflictShownAbove && r.kind === 'conflict'));
-  const { text, mode } = analysis;
+  const { text } = analysis;
+  // Each message of a conversation has its own source: a saved pointer set, the AI, or keyword rules.
+  const mode = analysis.parts[item.part]?.mode ?? analysis.mode;
   const before = text.slice(item.sentence.start, item.start);
   const after = text.slice(item.end, item.sentence.end);
   const origin = item.origin === 'ai' && mode === 'sample' ? 'saved pointer' : item.suggestion ? 'found by keyword' : ORIGIN_NOTE[item.origin];
+  // In a conversation, every quote says which message it is from.
+  const from = analysis.turns.length > 1 ? analysis.turns[item.turn]?.name.replace(/^the /, '') : '';
   // The words were found, and the only thing holding the line back is that the word rules cannot read this language.
   // The user can read it, so the user may confirm it.
   const heldByLanguageOnly = item.origin !== 'user' && item.label === 'unclear' && item.reasons.length > 0 && item.reasons.every((r) => r.kind === 'language');
   return (
     <div
-      className={`item item-${item.ruledOut ? 'ruled' : item.suggestion && item.label === 'confirmed' ? 'suggest' : item.label}${active ? ' active' : ''}`}
+      className={`item item-${item.ruledOut ? 'ruled' : item.answered ? 'answered' : item.suggestion && item.label === 'confirmed' ? 'suggest' : item.label}${active ? ' active' : ''}`}
       id={`item-${item.id}`}
     >
       <div className="item-top">
         <ItemChip item={item} />
         <span className="where">
+          {from && <b className="from">{from}</b>}
+          {from && ' · '}
           {HEADING_NAMES[item.heading]}, {origin}
         </span>
         <button type="button" className="linklike remove" onClick={onRemove} aria-label={`Remove the link to "${clip(item.quote, 40)}"`}>
@@ -67,8 +81,20 @@ function ItemRow({
         <strong>{item.quote}</strong>
         {after.length > 140 ? after.slice(0, 120) + '…' : after}
       </blockquote>
-      {reasons.length === 0 && item.label === 'unclear' && <p className="muted tiny">Held back by the two different answers noted above.</p>}
-      {reasons.length > 0 && (
+      {item.setAside && (
+        <p className="muted tiny answered-note">
+          The client gave two answers and you picked the other one. This one is kept as the client wrote it, and it is not used.
+        </p>
+      )}
+      {item.answered && !item.setAside && (
+        <p className="muted tiny answered-note">
+          {item.ruledOut
+            ? 'A later message asks for this, and that is the answer in use now. This line is kept as it was written.'
+            : 'A later message answers this clearly, so it no longer needs asking. This line is kept as it was written.'}
+        </p>
+      )}
+      {!item.answered && reasons.length === 0 && item.label === 'unclear' && <p className="muted tiny">Held back by the two different answers noted above.</p>}
+      {!item.answered && reasons.length > 0 && (
         <ul className="reasons">
           {reasons.map((r, i) => (
             <li key={i}>
@@ -77,7 +103,7 @@ function ItemRow({
           ))}
         </ul>
       )}
-      {onLink && ((item.suggestion && item.label === 'confirmed') || heldByLanguageOnly) && (
+      {onLink && !item.answered && ((item.suggestion && item.label === 'confirmed') || heldByLanguageOnly) && (
         <button type="button" className="ghost small" onClick={onLink}>
           Yes, the client said this: link it
         </button>
@@ -122,7 +148,7 @@ function AddDetail({ onAdd, onClose }: { onAdd: (text: string) => void; onClose:
 }
 
 function DecisionCard({
-  d, analysis, session, update, active, setActive,
+  d, analysis, session, update, active, setActive, pairs, onChoose,
 }: {
   d: DecisionState;
   analysis: Analysis;
@@ -130,8 +156,11 @@ function DecisionCard({
   update: (patch: Patch) => void;
   active: string | null;
   setActive: (id: string) => void;
+  /** Places where two messages give two answers to this decision. */
+  pairs: Pair[];
+  onChoose: (pair: Pair, kept: Item, dropped: Item[]) => void;
 }) {
-  const info = DECISIONS[d.id];
+  const info = infoFor(d.id, analysis.kind);
   const asks = analysis.questions.filter((q) => q.decision === d.id && q.kind !== 'assumed');
   // A decision the message says nothing about is one short row: its question, and a way to add a detail.
   const short = d.status === 'missing' || (d.status === 'not-checked' && d.items.length === 0);
@@ -154,7 +183,10 @@ function DecisionCard({
         <StatusChip status={d.status} />
       </header>
 
-      {d.conflict && (
+      {pairs.map((pair) => (
+        <TwoAnswers key={pair.ask} pair={pair} analysis={analysis} onPick={setActive} onChoose={(kept, dropped) => onChoose(pair, kept, dropped)} />
+      ))}
+      {d.conflict && pairs.length === 0 && (
         <p className="conflict">
           <span className="check-n">Check 5:</span> {d.conflict}
         </p>
@@ -177,7 +209,9 @@ function DecisionCard({
           {short && (
             <p className="nothing">
               {d.status === 'missing'
-                ? 'Nothing in the message speaks to this.'
+                ? analysis.parts.length > 1
+                  ? 'Nothing in the conversation speaks to this.'
+                  : 'Nothing in the message speaks to this.'
                 : 'Not checked, because the AI step did not run. Select words in the message to link them yourself.'}
             </p>
           )}
@@ -358,13 +392,24 @@ function CopyPanel({
         {copied === 'failed' && <span className="error">Copy was blocked by the browser. Select the text and copy it by hand.</span>}
         <span className="muted tiny grow">You can edit this text before you copy it.</span>
       </div>
+      <div className="row print-row">
+        <button type="button" className="ghost" onClick={() => window.print()}>
+          Print or save as PDF
+        </button>
+        <span className="muted tiny grow">
+          A clean sheet of the brief: the client&rsquo;s messages, every decision with its source, the checklist and the open questions.
+        </span>
+      </div>
     </div>
   );
 }
 
 /* ------------------------------------------------------------------ the review screen */
 
-export function Review({ session, analysis, update, onBack, onLive, busy }: Props) {
+/** The general list uses the website's decisions, so the AI's pointers serve both. */
+const vocabulary = (kind: ChecklistKind): ChecklistKind => (kind === 'general' ? 'website' : kind);
+
+export function Review({ session, analysis, update, onBack, onLive, onClient, onReply, onRetryReply, onRemoveReply, onUndoChoice, busy }: Props) {
   const [active, setActive] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'open' | 'confirmed'>('all');
   const [showRaw, setShowRaw] = useState(false);
@@ -399,6 +444,23 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
   const others = analysis.items.filter((i) => i.decision === 'none');
   const rows = checklistRows(analysis);
   const raw = sanitisePointers(session.pointers);
+  const replies = session.replies ?? [];
+  const blockedFirst = analysis.blocked.filter((b) => b.part === 0).length;
+  // Of the phrases the AI pointed at in the first message, how many the word rules held back.
+  const heldFirst = analysis.items.filter((i) => i.part === 0 && i.origin === 'ai' && i.label === 'unclear' && !i.ruledOut).length;
+  // The AI is given one checklist. If the user switches to another, it has to be asked again to point at that list's decisions.
+  const askedWithAnother = session.mode === 'ai' && vocabulary(analysis.kind) !== vocabulary(session.aiKind ?? 'website');
+  const chat = analysis.parts[0].chat;
+  const sampleReply = session.sampleId ? SAMPLES.find((x) => x.id === session.sampleId)?.reply : undefined;
+  const pairs = pairsOf(analysis);
+  /**
+   * The user knows which of two answers counts. Nothing is deleted: the other answer stays in the brief,
+   * marked "Set aside by you", and the choice can be taken back.
+   */
+  const choose = (pair: Pair, kept: Item, dropped: Item[]) =>
+    update((s) => ({
+      choices: [...(s.choices ?? []).filter((c) => c.ask !== pair.ask), { ask: pair.ask, kept: kept.id, dropped: dropped.map((x) => ({ id: x.id, quote: x.quote })) }],
+    }));
 
   const pick = (id: string) => {
     setActive(id);
@@ -418,20 +480,56 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
       <div className="group">
         <h3>{title}</h3>
         {list.filter(show).map((d) => (
-          <DecisionCard key={d.id} d={d} analysis={analysis} session={session} update={update} active={active} setActive={setActive} />
+          <DecisionCard
+            key={d.id}
+            d={d}
+            analysis={analysis}
+            session={session}
+            update={update}
+            active={active}
+            setActive={pick}
+            pairs={pairs.filter((x) => x.items.some((i) => i.decision === d.id))}
+            onChoose={choose}
+          />
         ))}
       </div>
     );
 
+  // The bar can take one row or two. Whatever sticks below it, or scrolls into view, starts under its real height.
+  const bar = useRef<HTMLElement>(null);
+  const sheet = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = bar.current;
+    const root = sheet.current;
+    if (!el || !root) return;
+    const measure = () => root.style.setProperty('--bar-h', `${Math.round(el.getBoundingClientRect().height)}px`);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   return (
-    <main className="review">
+    <main className="review" ref={sheet}>
+      <header className="print-only print-head">
+        <p className="print-title">Project brief (draft)</p>
+        <p>
+          Checked with BriefReady on {new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}. Every line
+          marked &ldquo;Client said&rdquo; is a quote from the client&rsquo;s own words. Items marked &ldquo;To be confirmed&rdquo; are not yet
+          included in the price or timeline.
+        </p>
+      </header>
       <section className={`verdict verdict-${analysis.verdict.level}`} aria-live="polite">
         <div className="verdict-main">
-          <p className="verdict-head">{analysis.verdict.headline}</p>
+          <h1 className="verdict-head">{analysis.verdict.headline}</h1>
           <p className="verdict-detail">{analysis.verdict.detail}</p>
           <Meter decisions={analysis.decisions} kind={analysis.kind} counter={analysis.counter} />
         </div>
         <div className="verdict-side">
+          <a className="ghost button-link" href="#reply">
+            {replies.length ? 'Add another reply' : 'Add the client’s reply'}
+          </a>
           <button type="button" className="ghost" onClick={onBack}>
             Check another request
           </button>
@@ -441,7 +539,15 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
       {session.mode === 'sample' && (
         <p className="banner banner-info">
           <b>Sample run.</b> Saved pointers, no AI call.
-          {analysis.blocked.length > 0 && <> One of them is not in the message on purpose: see &ldquo;Blocked claims&rdquo; below.</>}{' '}
+          {blockedFirst > 0 && <> One of them is not in the message on purpose: see &ldquo;Blocked claims&rdquo; below.</>}{' '}
+          {sampleReply && replies.length === 0 && (
+            <>
+              <button type="button" className="primary small banner-act" onClick={() => onReply(sampleReply.text, sampleReply.pointers)} disabled={busy}>
+                Add the sample reply
+              </button>{' '}
+              to see the brief update.{' '}
+            </>
+          )}
           <button type="button" className="linklike" onClick={onLive} disabled={busy}>
             {busy ? 'Asking the AI…' : 'Run this message through the live AI instead'}
           </button>
@@ -461,14 +567,46 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
         <p className="banner banner-live">
           <b>Checked with the live AI</b> ({session.model}
           {typeof session.ms === 'number' ? `, ${(session.ms / 1000).toFixed(1)} seconds` : ''}). It pointed at {raw.length}{' '}
-          {raw.length === 1 ? 'phrase' : 'phrases'}; code found {raw.length - analysis.blocked.length} in the message and blocked{' '}
-          {analysis.blocked.length}. The AI only pointed at words. Every label below was decided by code.
+          {raw.length === 1 ? 'phrase' : 'phrases'}; code found {raw.length - blockedFirst} in the message, blocked {blockedFirst} and held{' '}
+          {heldFirst} at Unclear. The AI only pointed at words. Every label below was decided by code.
+        </p>
+      )}
+      {chat && (
+        <p className="banner banner-info">
+          <b>WhatsApp chat.</b>{' '}
+          {chat.senders.length > 1 ? (
+            <>
+              Only <b>{chat.client}</b>&rsquo;s lines are read as the client&rsquo;s words. What{' '}
+              {chat.senders.filter((x) => x.name !== chat.client).map((x) => x.name).join(' and ')} wrote, and every date, time and name, is
+              greyed out and can never be quoted.
+              {analysis.turns.length > 1 && <> It is read in order: a later clear line settles an earlier vague one.</>}{' '}
+              {chat.senders
+                .filter((x) => x.name !== chat.client)
+                .map((x) => (
+                  <button key={x.name} type="button" className="linklike" onClick={() => onClient(x.name)} disabled={busy}>
+                    {busy ? 'Reading…' : `Wrong person? The client is ${x.name}`}
+                  </button>
+                ))}
+            </>
+          ) : (
+            <>
+              Only <b>{chat.client}</b> wrote in it. The dates, times and names are greyed out and can never be quoted.
+            </>
+          )}
+        </p>
+      )}
+      {analysis.hinglish.length > 0 && (
+        <p className="banner banner-info">
+          <b>Hinglish.</b> Hindi words were noticed ({analysis.hinglish.slice(0, 3).map((w) => `“${w}”`).join(', ')}), so the Hindi word rules
+          ran too: <i>nahi</i>, <i>shayad</i>, <i>baad mein</i>, <i>jaldi</i>, <i>kal</i> and the like. That list is shorter than the English
+          one, so read each Confirmed line once.
         </p>
       )}
       {!analysis.english.ok && (
         <p className="banner banner-warn">
-          <b>English-only guard.</b> {analysis.english.why} The word rules are English rules, so nothing is confirmed automatically for this
-          message. Read each line below and press &ldquo;Yes, the client said this&rdquo; on the ones that are right.
+          <b>Language guard.</b> {analysis.english.why} The word rules read English, and Hindi written in English letters. They cannot read
+          this, so nothing is confirmed automatically. Read each line below and press &ldquo;Yes, the client said this&rdquo; on the ones that
+          are right.
         </p>
       )}
       {analysis.injection.length > 0 && (
@@ -478,8 +616,9 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
         </p>
       )}
 
-      <nav className="bar" aria-label="Sections and copy">
+      <nav className="bar" aria-label="Sections and copy" ref={bar}>
         <div className="bar-links">
+          {replies.length > 0 && <a href="#changes">What changed</a>}
           <a href="#brief">Brief</a>
           <a href="#checklist">
             Checklist <span className="n">{rows.length}</span>
@@ -488,12 +627,13 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
             Questions <span className="n">{analysis.questions.length}</span>
           </a>
           <a href="#copy">Edit and copy</a>
+          <a href="#reply">Client replied?</a>
           <a href="#summary">Check summary</a>
         </div>
-        <div className="bar-copy">
-          <span className="bar-label">Copy in one tap</span>
+        <div className="bar-copy" role="group" aria-label="Copy in one tap">
+          <span className="bar-label" aria-hidden="true">Copy</span>
           {TABS.map((t) => (
-            <button key={t.id} type="button" className="ghost small" onClick={() => copyNow(t.id)} aria-label={`Copy: ${t.label}`} title={`Copy: ${t.label}`}>
+            <button key={t.id} type="button" className="ghost small" onClick={() => copyNow(t.id)} title={`Copy: ${t.label}`}>
               {copied === t.id ? '✓ Copied' : t.short}
             </button>
           ))}
@@ -506,6 +646,7 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
         </div>
 
         <div className="right">
+          <Changes session={session} analysis={analysis} busy={busy} onPick={pick} onRetryReply={onRetryReply} onRemoveReply={onRemoveReply} />
           <section className="card" id="brief">
             <header className="card-head">
               <h2>Draft brief</h2>
@@ -520,21 +661,71 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
             <div className="kind-row">
               <span className="muted">Checklist:</span>
               <div className="seg" role="group" aria-label="Which checklist to use">
-                <button type="button" className={analysis.kind === 'website' ? 'on' : ''} aria-pressed={analysis.kind === 'website'} onClick={() => update(() => ({ kind: 'website' }))}>
-                  Website (10<span className="seg-more"> decisions</span>)
-                </button>
-                <button type="button" className={analysis.kind === 'general' ? 'on' : ''} aria-pressed={analysis.kind === 'general'} onClick={() => update(() => ({ kind: 'general' }))}>
-                  Other project (5<span className="seg-more"> decisions</span>)
-                </button>
+                {KINDS.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={analysis.kind === k ? 'on' : ''}
+                    aria-pressed={analysis.kind === k}
+                    title={`${listFor(k).length} decisions`}
+                    onClick={() => update(() => ({ kind: k }))}
+                  >
+                    {KIND_NAMES[k]}
+                  </button>
+                ))}
               </div>
+              <span className="muted kind-how">
+                {session.kind ? (
+                  <>
+                    picked by you.{' '}
+                    <button type="button" className="linklike" onClick={() => update(() => ({ kind: undefined }))}>
+                      Pick it from the client&rsquo;s words
+                    </button>
+                  </>
+                ) : (
+                  'picked from the client’s words'
+                )}
+              </span>
             </div>
+            {askedWithAnother && (
+              <p className="banner banner-warn kind-note">
+                <b>The AI was asked with the {KIND_NAMES[session.aiKind ?? 'website'].toLowerCase()} checklist.</b> It could only point at that
+                list&rsquo;s decisions, so some lines on this one may read Missing.{' '}
+                <button type="button" className="linklike" onClick={onLive} disabled={busy}>
+                  {busy ? 'Asking the AI…' : `Ask the AI again with the ${KIND_NAMES[analysis.kind].toLowerCase()} checklist`}
+                </button>
+              </p>
+            )}
+
+            {(session.choices ?? []).length > 0 && (
+              <ul className="choices" aria-label="Answers you picked">
+                {(session.choices ?? []).map((c) => {
+                  const kept = analysis.items.find((i) => i.id === c.kept);
+                  return (
+                    <li key={c.ask}>
+                      You went with {kept ? <q>{clip(kept.quote, 60)}</q> : 'one answer'} over{' '}
+                      {c.dropped.map((x, i) => (
+                        <span key={x.id}>
+                          {i > 0 && ' and '}
+                          <q>{clip(x.quote, 60)}</q>
+                        </span>
+                      ))}
+                      . The other answer is kept below, marked &ldquo;Set aside by you&rdquo;.{' '}
+                      <button type="button" className="linklike" onClick={() => onUndoChoice(c.ask)}>
+                        Undo
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
 
             {group('Needed before giving a price', price)}
             {group('Needed before starting work', start)}
 
             {(others.length > 0 || analysis.wording.length > 0) && filter === 'all' && (
               <div className="group">
-                <h3>Other points in the message</h3>
+                <h3>{analysis.parts.length > 1 ? 'Other points in the conversation' : 'Other points in the message'}</h3>
                 {HEADINGS.map((h) => {
                   const list = others.filter((i) => i.heading === h);
                   return list.length ? (
@@ -620,6 +811,8 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
             />
           </section>
 
+          <ReplyBox session={session} busy={busy} onReply={onReply} />
+
           <section className="card" id="summary">
             <header className="card-head">
               <h2>Check summary</h2>
@@ -627,7 +820,7 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
             <p className="summary-line">{analysis.summaryLine}</p>
             <h3 className="sub">Blocked claims</h3>
             {analysis.blocked.length === 0 ? (
-              <p className="muted">None. Every phrase that was pointed at is in the message.</p>
+              <p className="muted">None. Every phrase that was pointed at is in the message it was pointed at in.</p>
             ) : (
               <ul className="blocked">
                 {analysis.blocked.map((b, i) => (
@@ -638,7 +831,7 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
                     <q>{clip(b.pointer.quote, 120)}</q>{' '}
                     <span className="muted">
                       {b.why === 'not-found'
-                        ? `was pointed at for “${b.pointer.decision === 'none' ? 'other point' : decisionName(b.pointer.decision as DecisionId, analysis.kind)}”, but these words are not in the message. It is not used anywhere.`
+                        ? `was pointed at for “${b.pointer.decision === 'none' ? 'other point' : decisionName(b.pointer.decision as DecisionId, analysis.kind)}”, but these words are not in ${analysis.parts.length > 1 ? analysis.parts[b.part].name : analysis.parts[0].chat ? 'the client’s lines' : 'the message'}. It is not used anywhere.`
                         : b.why === 'too-long'
                           ? 'is too long to be a quote. It is not used anywhere.'
                           : 'was empty. It is not used anywhere.'}
@@ -648,26 +841,30 @@ export function Review({ session, analysis, update, onBack, onLive, busy }: Prop
               </ul>
             )}
             <button type="button" className="linklike" onClick={() => setShowRaw(!showRaw)} aria-expanded={showRaw}>
-              {showRaw ? 'Hide' : 'Show'} the raw pointers ({raw.length})
+              {showRaw ? 'Hide' : 'Show'} the raw pointers ({raw.length + replies.reduce((n, r) => n + r.pointers.length, 0)})
             </button>
             {showRaw && (
               <div className="raw-wrap">
                 <table className="raw">
                   <thead>
                     <tr>
+                      {replies.length > 0 && <th>Message</th>}
                       <th>Decision</th>
                       <th>Heading</th>
                       <th>Quote</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {raw.map((r, i) => (
-                      <tr key={i}>
-                        <td>{r.decision}</td>
-                        <td>{r.heading}</td>
-                        <td>{r.quote}</td>
-                      </tr>
-                    ))}
+                    {[raw, ...replies.map((r) => r.pointers)].flatMap((set, part) =>
+                      set.map((r, i) => (
+                        <tr key={`${part}-${i}`}>
+                          {replies.length > 0 && <td>{analysis.parts[part]?.name.replace(/^the /, '')}</td>}
+                          <td>{r.decision}</td>
+                          <td>{r.heading}</td>
+                          <td>{r.quote}</td>
+                        </tr>
+                      )),
+                    )}
                   </tbody>
                 </table>
                 <p className="muted tiny">
