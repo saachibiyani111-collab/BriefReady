@@ -20,6 +20,20 @@ export function StatusChip({ status }: { status: Status }) {
 }
 
 export function ItemChip({ item }: { item: Item }) {
+  if (item.setAside) {
+    return (
+      <span className="chip chip-added">
+        <span aria-hidden="true">{'↷'}</span> Set aside by you
+      </span>
+    );
+  }
+  if (item.answered) {
+    return (
+      <span className="chip chip-not-checked">
+        <span aria-hidden="true">{'↓'}</span> {item.ruledOut ? 'Ruled out earlier, asked for since' : 'Earlier wording, answered since'}
+      </span>
+    );
+  }
   if (item.ruledOut) {
     return (
       <span className="chip chip-not-checked">
@@ -137,11 +151,11 @@ const METHOD: { head: string; body: string }[] = [
   },
   {
     head: 'Code checks every pointer.',
-    body: 'If the words are not in the message, the claim is blocked and shown to you. Vague words, “maybe”, “not”, “next Friday” and two different answers all turn a point Unclear.',
+    body: 'If the words are not in the message, the claim is blocked and shown to you. Vague words, “maybe”, “not”, “next Friday” and two different answers all turn a point Unclear. So do “shayad”, “nahi” and “kal” in Hinglish.',
   },
   {
     head: 'You decide.',
-    body: 'Link words yourself, add your own details (marked as yours, never as the client’s), then copy the brief and the questions.',
+    body: 'Link words yourself, add your own details (marked as yours, never as the client’s), then copy the brief and the questions. When the client replies, paste the reply: the same checks update the brief.',
   },
 ];
 
