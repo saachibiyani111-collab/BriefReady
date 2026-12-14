@@ -44,12 +44,43 @@ function devApi(): Plugin {
   };
 }
 
+/**
+ * Production build only: ask the browser for the fonts of the first screen while it is still
+ * reading the page, so the text is drawn once, in its real font, and nothing jumps when a font arrives.
+ * The serif is used above the fold only on wide screens, so a phone does not fetch it early.
+ */
+function preloadFonts(): Plugin {
+  return {
+    name: 'briefready-preload-fonts',
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, ctx) {
+        if (!ctx.bundle) return [];
+        const wanted: [RegExp, string | undefined][] = [
+          [/instrument-sans-latin-wght-normal-[\w-]+\.woff2$/, undefined],
+          [/newsreader-latin-wght-normal-[\w-]+\.woff2$/, '(min-width: 981px)'],
+        ];
+        const files = Object.keys(ctx.bundle);
+        return wanted.flatMap(([name, media]) =>
+          files
+            .filter((f) => name.test(f))
+            .map((f) => ({
+              tag: 'link',
+              attrs: { rel: 'preload', as: 'font', type: 'font/woff2', href: `/${f}`, crossorigin: '', ...(media ? { media } : {}) },
+              injectTo: 'head' as const,
+            })),
+        );
+      },
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   if (env.GEMINI_API_KEY && !process.env.GEMINI_API_KEY) process.env.GEMINI_API_KEY = env.GEMINI_API_KEY;
   if (env.GEMINI_MODEL && !process.env.GEMINI_MODEL) process.env.GEMINI_MODEL = env.GEMINI_MODEL;
   return {
-    plugins: [react(), devApi()],
+    plugins: [react(), devApi(), preloadFonts()],
     test: {
       globals: true,
       environment: 'jsdom',
