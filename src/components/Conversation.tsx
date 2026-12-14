@@ -11,18 +11,21 @@ import { clip } from '../core/text';
 import { MAX_CHARS } from '../api';
 import { inputOf, type Reply, type Session } from '../store';
 import { Progress, StatusChip } from './bits';
+import { ui, trVerdict, trCounter, trDecision, type Lang } from '../i18n';
 
 const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
 
 /* ------------------------------------------------------------------ paste the reply */
 
 export function ReplyBox({
-  session, busy, onReply,
+  session, busy, onReply, lang = 'en',
 }: {
   session: Session;
   busy: boolean;
   onReply: (text: string, saved?: Reply['pointers']) => void;
+  lang?: Lang;
 }) {
+  const s = ui(lang);
   const [text, setText] = useState('');
   const [hint, setHint] = useState('');
   const count = session.replies?.length ?? 0;
@@ -49,21 +52,18 @@ export function ReplyBox({
   return (
     <section className="card reply-card" id="reply" aria-label="The client's reply">
       <header className="card-head">
-        <h2>{count ? 'Another reply from the client?' : 'Has the client replied?'}</h2>
+        <h2>{count ? s.replyHeadingNext : s.replyHeadingFirst}</h2>
       </header>
-      <p className="muted">
-        Paste the reply and this brief is updated, not started again. A line the reply settles turns to &ldquo;Client said&rdquo;, with
-        the reply&rsquo;s own words. What it leaves vague stays Unclear. If it disagrees with an earlier message, you see both answers.
-      </p>
+      <p className="muted">{s.replySub}</p>
       <label htmlFor="reply-text" className="field-label">
-        The client&rsquo;s reply
+        {s.replyLabel}
       </label>
       <textarea
         id="reply-text"
         value={text}
         rows={4}
         spellCheck={false}
-        placeholder="Paste what the client wrote back, exactly as they wrote it."
+        placeholder={s.replyPlaceholder}
         onChange={(e) => {
           setText(e.target.value);
           setHint('');
@@ -82,14 +82,14 @@ export function ReplyBox({
       </div>
       {hint && <p className="hint-line">{hint}</p>}
       {tooLong && <p className="error">This is longer than 6,000 characters. Paste only the reply itself.</p>}
-      {busy && <Progress />}
+      {busy && <Progress lang={lang} />}
       <div className="actions">
         <button type="button" className="primary" onClick={submit} disabled={busy || tooLong}>
-          {busy ? 'Checking…' : 'Update the brief with this reply'}
+          {busy ? s.checking : s.updateBriefBtn}
         </button>
         {sample && !sampleUsed && (
           <button type="button" className="ghost" onClick={() => onReply(sample.text, sample.pointers)} disabled={busy}>
-            Use the sample reply
+            {s.useSampleReplyBtn}
           </button>
         )}
       </div>
@@ -140,7 +140,7 @@ function ReplySource({ reply, analysis, part, busy, onRetry }: { reply: Reply; a
 }
 
 export function Changes({
-  session, analysis, busy, onPick, onRetryReply, onRemoveReply,
+  session, analysis, busy, onPick, onRetryReply, onRemoveReply, lang = 'en',
 }: {
   session: Session;
   analysis: Analysis;
@@ -148,7 +148,9 @@ export function Changes({
   onPick: (id: string) => void;
   onRetryReply: (id: string) => void;
   onRemoveReply: () => void;
+  lang?: Lang;
 }) {
+  const s = ui(lang);
   const replies = session.replies ?? [];
   // The same checks, run without each reply and with it.
   const lists = useMemo(
@@ -166,7 +168,7 @@ export function Changes({
   return (
     <section className="card changes-card" id="changes" aria-label="What the reply changed">
       <header className="card-head">
-        <h2>{replies.length === 1 ? 'What the reply changed' : 'What each reply changed'}</h2>
+        <h2>{replies.length === 1 ? s.whatChangedOne : s.whatChangedMany}</h2>
       </header>
       {newestFirst.map(({ list, reply, i }) => (
         <div className="change-set" key={reply.id}>
@@ -174,24 +176,24 @@ export function Changes({
           {list.verdictMoved ? (
             <dl className="verdict-move">
               <div>
-                <dt>Before the reply</dt>
+                <dt>{s.beforeReply}</dt>
                 <dd className="was">{list.verdictBefore}</dd>
               </div>
               <div>
-                <dt>With the reply</dt>
-                <dd>{list.verdictAfter}</dd>
+                <dt>{s.withReply}</dt>
+                <dd>{trVerdict(analysis.verdict, lang).headline}</dd>
               </div>
             </dl>
           ) : (
             <p className="verdict-same">
-              The verdict did not move: <b>{list.verdictAfter}</b>
+              {s.verdictDidNotMove} <b>{list.verdictAfter}</b>
             </p>
           )}
           <p className="muted tiny counter-move">
             {list.counterBefore}
             <span aria-hidden="true">{' → '}</span>
             <span className="sr-only"> became </span>
-            {list.counterAfter}
+            {i === replies.length - 1 ? trCounter(analysis.counts, lang, list.counterAfter) : list.counterAfter}
           </p>
           <ReplySource reply={reply} analysis={analysis} part={i + 1} busy={busy} onRetry={() => onRetryReply(reply.id)} />
           {list.changes.length === 0 ? (
@@ -205,15 +207,15 @@ export function Changes({
                 <li key={c.decision} className={`change change-${c.kind}`}>
                   <div className="change-top">
                     <a className="change-name" href={`#decision-${c.decision}`}>
-                      {c.number}. {c.name}
+                      {c.number}. {lang === 'en' ? c.name : trDecision(c.decision, analysis.kind, lang).name}
                     </a>
                     <span className="change-move">
-                      <StatusChip status={c.from} />
+                      <StatusChip status={c.from} lang={lang} />
                       <span className="arrow" aria-hidden="true">
                         →
                       </span>
                       <span className="sr-only">became</span>
-                      <StatusChip status={c.to} />
+                      <StatusChip status={c.to} lang={lang} />
                     </span>
                   </div>
                   <p className="change-text">{c.text}</p>
@@ -234,12 +236,12 @@ export function Changes({
                   {c.why && <p className="change-why">{c.why}</p>}
                   {c.settles.map((q) => (
                     <p className="change-q" key={q}>
-                      <b>Settles the question:</b> {q}
+                      <b>{s.settlesQuestion}</b> {q}
                     </p>
                   ))}
                   {c.stillToAsk.map((q) => (
                     <p className="change-q" key={q}>
-                      <b>Still to ask:</b> {q}
+                      <b>{s.stillToAsk}</b> {q}
                     </p>
                   ))}
                   {c.answered.length > 0 && (

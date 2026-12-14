@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Analysis, ChecklistKind, DecisionSlot, Heading, Item, Span } from '../core/types';
-import { HEADINGS, HEADING_NAMES, decisionName, listFor } from '../core/catalog';
+import { HEADINGS, decisionName, listFor } from '../core/catalog';
 import { findPrivateSpans } from '../core/guards';
 import { textForAI } from '../core/sent';
 import { clip } from '../core/text';
+import { trDecision, ui, type Lang } from '../i18n';
 
 interface Seg {
   start: number;
@@ -75,9 +76,11 @@ interface Props {
   active: string | null;
   onPick: (id: string) => void;
   onLink: (decision: DecisionSlot, span: Span, heading?: Heading) => void;
+  lang?: Lang;
 }
 
-export function Original({ analysis, hidden, active, onPick, onLink }: Props) {
+export function Original({ analysis, hidden, active, onPick, onLink, lang = 'en' }: Props) {
+  const s = ui(lang);
   const { text } = analysis;
   const ref = useRef<HTMLDivElement>(null);
   const [sel, setSel] = useState<Span | null>(null);
@@ -139,8 +142,8 @@ export function Original({ analysis, hidden, active, onPick, onLink }: Props) {
   return (
     <section className="card original-card" aria-label="Original message">
       <header className="card-head">
-        <h2>{parts.length > 1 ? 'The conversation' : parts[0].chat ? 'Original chat' : 'Original message'}</h2>
-        <span className="unchanged">unchanged</span>
+        <h2>{parts.length > 1 ? s.theConversation : parts[0].chat ? s.originalChat : s.originalMessage}</h2>
+        <span className="unchanged">{s.unchanged}</span>
       </header>
       <div className="original-wrap" ref={ref} onMouseUp={readSelection} onKeyUp={readSelection} onTouchEnd={readSelection}>
         {parts.map((part) => (
@@ -192,14 +195,14 @@ export function Original({ analysis, hidden, active, onPick, onLink }: Props) {
               <optgroup label="A decision">
                 {listFor(kind).map((id) => (
                   <option key={id} value={id}>
-                    {decisionName(id, kind)}
+                    {lang === 'en' ? decisionName(id, kind) : trDecision(id, kind, lang).name}
                   </option>
                 ))}
               </optgroup>
               <optgroup label="Another point the client stated">
                 {HEADINGS.map((h) => (
                   <option key={h} value={`none:${h}`}>
-                    Other: {HEADING_NAMES[h]}
+                    Other: {s.headingNames[h]}
                   </option>
                 ))}
               </optgroup>
@@ -215,7 +218,7 @@ export function Original({ analysis, hidden, active, onPick, onLink }: Props) {
         </div>
       ) : (
         <p className="tip">
-          <b>Tip:</b> select any words above to link them to a decision yourself. Click a highlight to see why it has its label.
+          <b>Tip:</b> {s.tipText}
           {parts.some((x) => x.chat) && (
             <>
               {' '}
@@ -228,10 +231,10 @@ export function Original({ analysis, hidden, active, onPick, onLink }: Props) {
 
       <ul className="legend" aria-label="What the highlights mean">
         <li>
-          <mark className="confirmed">{'✓'} Confirmed</mark>
+          <mark className="confirmed">{'✓'} {s.status.confirmed}</mark>
         </li>
         <li>
-          <mark className="unclear">? Unclear</mark>
+          <mark className="unclear">? {s.status.unclear}</mark>
         </li>
         {parts.some((x) => x.mode === 'rules') && (
           <li>
