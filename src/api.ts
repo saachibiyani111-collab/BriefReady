@@ -2,7 +2,22 @@
  * Step 2: one call to the AI, for pointers only.
  * Only the MASKED text leaves the browser (emails, phone numbers and hidden words replaced).
  */
+import type { ChecklistKind, DecisionSlot } from './core/types';
+
 export const MAX_CHARS = 6000;
+
+/** A decision that is still open, with its standard question. Passed along when the client's reply is read. */
+export interface Asked {
+  decision: DecisionSlot;
+  question: string;
+}
+
+export interface PointOptions {
+  /** The checklist picked for this message. The AI is given that checklist's decisions. */
+  kind?: ChecklistKind;
+  /** For a reply: the decisions still open. Context only, never quoted, and never the client's earlier words. */
+  asked?: Asked[];
+}
 
 export type PointResult =
   | { ok: true; pointers: unknown; model: string; ms: number }
@@ -35,7 +50,7 @@ interface Answer {
   upstream?: { status?: number; code?: string };
 }
 
-export async function pointWithAI(masked: string, fetchImpl: typeof fetch = fetch): Promise<PointResult> {
+export async function pointWithAI(masked: string, options: PointOptions = {}, fetchImpl: typeof fetch = fetch): Promise<PointResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 28_000);
   const started = Date.now();
@@ -43,7 +58,11 @@ export async function pointWithAI(masked: string, fetchImpl: typeof fetch = fetc
     const response = await fetchImpl('/api/point', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: masked }),
+      body: JSON.stringify({
+        text: masked,
+        ...(options.kind ? { kind: options.kind } : {}),
+        ...(options.asked?.length ? { asked: options.asked.filter((a) => a.decision !== 'none') } : {}),
+      }),
       signal: controller.signal,
     });
     let data: Answer | null = null;
