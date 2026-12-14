@@ -4,7 +4,8 @@ import { canon, findQuote, normalise, splitClauses, splitSentences } from './tex
 import { findPrivateSpans, languageGuard, maskText } from './guards';
 import { localPointers } from './localPointer';
 import { SAMPLES } from './samples';
-import { FOOTER, briefText, checklistText, messageText } from './output';
+import { FOOTER, briefText, checklistText, messageText, signOffText } from './output';
+import { checkScopeCreep } from './changes';
 import type { DecisionId, Pointer, Status } from './types';
 
 const p = (decision: Pointer['decision'], quote: string): Pointer => ({ decision, heading: 'deliverables', quote });
@@ -631,8 +632,8 @@ describe('the worked examples from the Round 1 plan', () => {
 });
 
 describe('guards', () => {
-  // The word rules read English, and Hindi in English letters. Another script they cannot read at all.
-  const OTHER_SCRIPT = 'हमें एक website चाहिए जिसमें 5 pages हों';
+  // The word rules read English, Hinglish, and Devanagari Hindi/Marathi. Another script (such as Tamil) they cannot read.
+  const OTHER_SCRIPT = 'எங்களுக்கு ஒரு website வேண்டும், 5 pages';
 
   it('nothing is confirmed when the message is in a script the word rules cannot read', () => {
     expect(languageGuard(OTHER_SCRIPT).ok).toBe(false);
@@ -650,8 +651,12 @@ describe('guards', () => {
     expect(kinds(a, '5 pages')).toContain('language');
   });
 
-  it('catches Devanagari, reads Hinglish, and leaves plain English alone', () => {
-    expect(languageGuard('हमें एक वेबसाइट चाहिए website').ok).toBe(false);
+  it('reads Devanagari and Hinglish, blocks unsupported scripts, and leaves plain English alone', () => {
+    expect(languageGuard('எங்களுக்கு ஒரு वेबसाइट வேண்டும் website').ok).toBe(false);
+    const deva = languageGuard('हमें एक वेबसाइट चाहिए website');
+    expect(deva.ok).toBe(true);
+    expect(deva.hinglish).toBe(true);
+    expect(deva.devanagari).toBe(true);
     const english = languageGuard('Hi, we run a bakery in Pune and need a website.');
     expect(english.ok).toBe(true);
     expect(english.hinglish).toBe(false);
@@ -1102,7 +1107,7 @@ describe('a reply from the client: the brief is updated, not started again', () 
       text: 'We need a website. 5 pages.',
       pointers: [p('what', 'a website'), p('pages', '5 pages')],
       mode: 'ai',
-      replies: [{ text: 'हमें blog भी चाहिए और budget 20000 है', pointers: [p('features', 'blog'), p('budget', 'budget 20000')] }],
+      replies: [{ text: 'எங்களுக்கு blog வேண்டும் மற்றும் budget 20000', pointers: [p('features', 'blog'), p('budget', 'budget 20000')] }],
     });
     expect(a.english.ok).toBe(false);
     expect(a.english.why).toMatch(/^The reply: /);
@@ -1381,5 +1386,158 @@ describe('a pasted WhatsApp chat: only the client\'s own lines are read', () => 
     expect(a.turns).toHaveLength(1);
     expect(a.outside).toEqual([]);
     expect(a.items.every((i) => i.part === 0 && i.turn === 0 && !i.answered)).toBe(true);
+  });
+});
+
+/* ================================================================== Final Round Upgrades */
+
+describe('Hindi budget ceilings and comma-scoped removal words', () => {
+  it('recognizes Hindi budget ceilings ("se zyada nahi", "ke andar", "se upar nahi", "tak max") as confirmed', () => {
+    for (const [text, quote] of [
+      ['Website chahiye. Budget 50 hazaar se zyada nahi.', 'Budget 50 hazaar se zyada nahi'],
+      ['Website chahiye. Budget 50,000 ke andar.', 'Budget 50,000 ke andar'],
+      ['Website chahiye. Budget 50k se upar nahi.', 'Budget 50k se upar nahi'],
+      ['Website chahiye. Budget 50 hazaar tak max.', 'Budget 50 hazaar tak max'],
+      ['Website chahiye. Budget maximum 50k tak.', 'Budget maximum 50k tak'],
+    ]) {
+      const a = run(text, [p('what', 'Website'), p('budget', quote)]);
+      expect(status(a, 'budget'), text).toBe('confirmed');
+      expect(item(a, quote).label, text).toBe('confirmed');
+    }
+    // Approximate Hinglish budgets remain Unclear.
+    for (const [text, quote] of [
+      ['Website chahiye. Budget 50 hazaar ke around hai.', 'Budget 50 hazaar ke around'],
+      ['Website chahiye. Budget lagbhag 50,000 hai.', 'Budget lagbhag 50,000'],
+    ]) {
+      const a = run(text, [p('what', 'Website'), p('budget', quote)]);
+      expect(status(a, 'budget'), text).toBe('unclear');
+    }
+  });
+
+  it('scopes removal words to local comma and conjunction segments', () => {
+    const a = run('Skip the blog, add a Gallery page.', [p('features', 'the blog'), p('pages', 'Gallery page'), p('features', 'Gallery page')]);
+    expect(item(a, 'the blog').ruledOut).toBe(true);
+    expect(item(a, 'Gallery page').label).toBe('confirmed');
+    expect(status(a, 'features')).toBe('confirmed');
+
+    const b = run('No blog, add a Gallery page.', [p('features', 'blog'), p('features', 'Gallery page')]);
+    expect(item(b, 'blog').ruledOut).toBe(true);
+    expect(item(b, 'Gallery page').label).toBe('confirmed');
+
+    const c = run('Skip the blog and add a Gallery page.', [p('features', 'blog'), p('features', 'Gallery page')]);
+    expect(item(c, 'blog').ruledOut).toBe(true);
+    expect(item(c, 'Gallery page').label).toBe('confirmed');
+
+    const d = run('Blog nahi chahiye aur gallery page add karo.', [p('features', 'Blog'), p('features', 'gallery page')]);
+    expect(item(d, 'Blog').ruledOut).toBe(true);
+    expect(item(d, 'gallery page').label).toBe('confirmed');
+
+    // "Do not add a blog" stays intact and is not split at "add".
+    const e = run('Do not add a blog.', [p('features', 'a blog')]);
+    expect(item(e, 'a blog').ruledOut).toBe(true);
+  });
+});
+
+describe('Devanagari Hindi and Marathi support', () => {
+  it('allows Devanagari Hindi & Marathi through the language guard and flags negations, hedges, vague words and relative dates', () => {
+    const mr = run(
+      'मला वेबसाइट पाहिजे, 5 pages. ब्लॉग नको. ऑनलाइन पेमेंट कदाचित नंतर. लवकर हवी आहे, पुढच्या आठवड्यात. बजेट अंदाजे 25000.',
+      [
+        p('what', 'वेबसाइट'),
+        p('pages', '5 pages'),
+        p('features', 'ब्लॉग'),
+        p('features', 'ऑनलाइन पेमेंट'),
+        p('deadline', 'पुढच्या आठवड्यात'),
+        p('budget', 'बजेट अंदाजे 25000'),
+      ],
+    );
+    expect(mr.english.ok).toBe(true);
+    expect(mr.devanagari).toBe(true);
+    expect(status(mr, 'what')).toBe('confirmed');
+    expect(status(mr, 'pages')).toBe('confirmed');
+    expect(item(mr, 'ब्लॉग').ruledOut).toBe(true);
+    expect(kinds(mr, 'ऑनलाइन पेमेंट')).toContain('hedge');
+    expect(kinds(mr, 'पुढच्या आठवड्यात')).toContain('relative-date');
+    expect(kinds(mr, 'बजेट अंदाजे 25000')).toContain('approx');
+
+    const hi = run(
+      'मुझे वेबसाइट चाहिए। ब्लॉग नहीं चाहिए। पेमेंट शायद बाद में या अभी नहीं। कल तक चाहिए, लगभग 20000 बजट।',
+      [
+        p('what', 'वेबसाइट'),
+        p('features', 'ब्लॉग'),
+        p('features', 'पेमेंट'),
+        p('deadline', 'कल तक'),
+        p('budget', 'लगभग 20000 बजट'),
+      ],
+    );
+    expect(hi.english.ok).toBe(true);
+    expect(hi.devanagari).toBe(true);
+    expect(status(hi, 'what')).toBe('confirmed');
+    expect(item(hi, 'ब्लॉग').ruledOut).toBe(true);
+    expect(item(hi, 'पेमेंट').label).toBe('unclear');
+    expect(kinds(hi, 'कल तक')).toContain('relative-date');
+    expect(kinds(hi, 'लगभग 20000 बजट')).toContain('approx');
+  });
+
+  it('catches Marathi "नाही", "उद्या", and "अजून नाही"', () => {
+    const a = run('वेबसाइट हवी आहे. गॅलरी नाही. पेमेंट अजून नाही. उद्या द्या.', [
+      p('what', 'वेबसाइट'),
+      p('features', 'गॅलरी'),
+      p('features', 'पेमेंट'),
+      p('deadline', 'उद्या'),
+    ]);
+    expect(status(a, 'what')).toBe('confirmed');
+    expect(item(a, 'गॅलरी').label).toBe('unclear');
+    expect(kinds(a, 'गॅलरी')).toContain('negation');
+    expect(kinds(a, 'पेमेंट')).toContain('hedge');
+    expect(kinds(a, 'उद्या')).toContain('relative-date');
+  });
+});
+
+describe('sign-off, fill-in-the-blank WhatsApp prompts, and scope-creep check', () => {
+  it('generates a verbatim Client Sign-Off message ending with the lock-in prompt', () => {
+    const a = run('We need a website with 4 pages: Home, Menu, About, Contact. Do not add a blog. Budget is Rs 25,000.', [
+      p('what', 'a website'),
+      p('pages', '4 pages: Home, Menu, About, Contact'),
+      p('budget', 'Budget is Rs 25,000'),
+    ]);
+    const signOff = signOffText(a, 'en');
+    expect(signOff).toContain('*What is being made:* "a website"');
+    expect(signOff).toContain('*Pages:* "4 pages: Home, Menu, About, Contact"');
+    expect(signOff).toContain('*Budget:* "Budget is Rs 25,000"');
+    expect(signOff).toContain('Do not add a blog');
+    expect(signOff.trim().endsWith('Please reply "Confirmed" to lock this scope before we start.')).toBe(true);
+
+    // Hindi/Marathi sign-off keeps client quotes verbatim and untranslated.
+    const hiSignOff = signOffText(a, 'hi');
+    expect(hiSignOff).toContain('"4 pages: Home, Menu, About, Contact"');
+    expect(hiSignOff).toContain('"Budget is Rs 25,000"');
+    expect(hiSignOff).toContain('"Confirmed"');
+  });
+
+  it('formats WhatsApp questions with numbered fill-in-the-blank prompts and parses inline replies', () => {
+    const a = sample('short');
+    const wa = messageText(a, { style: 'whatsapp', questions: a.questions.slice(0, 3), hints: true, lang: 'en' });
+    expect(wa).toContain('1. Pages — Which pages should the website have? (Answer: a list of page names): ___');
+    expect(wa).toContain('2. Features — What should visitors be able to do on it? (Answer: a list): ___');
+
+    const reply = '1. Pages — Which pages should the website have?: Home, About, Menu, Contact\n2. Features — What should visitors be able to do on it?: Contact form and WhatsApp chat';
+    const ptrs = localPointers(reply, 'website');
+    expect(ptrs.some((x) => x.decision === 'pages' && x.quote === 'Home, About, Menu, Contact')).toBe(true);
+    expect(ptrs.some((x) => x.decision === 'features' && x.quote.includes('Contact form'))).toBe(true);
+  });
+
+  it('flags newly requested features and pages outside the original confirmed brief', () => {
+    const orig = run('We need a website with 4 pages: Home, Menu, About, Contact. It needs a contact form. Do not add a blog.', [
+      p('what', 'a website'),
+      p('pages', '4 pages: Home, Menu, About, Contact'),
+      p('features', 'a contact form'),
+      p('features', 'a blog'),
+    ]);
+    const report = checkScopeCreep(orig, 'Can you also add a contact form, a blog, a Gallery page, and WhatsApp chatbot?');
+    expect(report.inScope.some((i) => /contact form/i.test(i.quote))).toBe(true);
+    expect(report.newRequests.some((i) => /blog/i.test(i.quote) && i.previouslyRuledOut)).toBe(true);
+    expect(report.newRequests.some((i) => /Gallery page/i.test(i.quote))).toBe(true);
+    expect(report.newRequests.some((i) => /WhatsApp chatbot/i.test(i.quote))).toBe(true);
   });
 });

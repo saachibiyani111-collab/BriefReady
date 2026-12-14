@@ -72,6 +72,7 @@ const HINGLISH = new Set([
   'sundar', 'hatke', 'kaafi', 'saare', 'sabhi', 'takriban', 'kareeb', 'dino', 'dinon', 'hafta', 'mahina', 'saal',
   'pakka', 'dekh', 'batata', 'batati', 'bata', 'dunga', 'dungi', 'denge', 'karunga', 'karungi', 'lage', 'marzi', 'ityadi',
   'waghera', 'vagairah', 'wagaira', 'mehenga', 'mehnga', 'aaspaas', 'paas', 'hazaar', 'hajar', 'narso', 'somvar', 'itwar',
+  'andar', 'upar',
 ]);
 
 /**
@@ -86,38 +87,45 @@ export interface Language {
   /** False when the word rules cannot read the message at all. Then nothing is confirmed automatically. */
   ok: boolean;
   why: string;
-  /** Hindi words in English letters ("website chahiye, blog nahi"). The Hinglish word lists are switched on. */
+  /** Hindi words in English letters ("website chahiye, blog nahi") or Devanagari Hindi/Marathi. The Hindi/Marathi word lists are switched on. */
   hinglish: boolean;
-  /** The Hindi words that were noticed, for the note shown to the user. */
+  /** True when Devanagari script (Hindi/Marathi) was noticed. */
+  devanagari?: boolean;
+  /** The Hindi/Marathi words that were noticed, for the note shown to the user. */
   words: string[];
 }
 
 /**
- * The word rules read English, and Hindi written in English letters.
- * A message in another script (Devanagari, say) cannot be read by them, so nothing in it is confirmed automatically.
+ * The word rules read English, Hindi written in English letters (Hinglish), and Devanagari Hindi/Marathi.
+ * A message in another script (Tamil, Arabic, etc.) cannot be read by them, so nothing in it is confirmed automatically.
  *
- * `englishOnly` is how the tool worked until 9 December 2026: a Hinglish message was held back whole.
+ * `englishOnly` is how the tool worked until 9 December 2026: a Hinglish or Devanagari message was held back whole.
  * It is kept so that anyone can compare the old behaviour with the new one.
  */
 export function languageGuard(text: string, englishOnly = false): Language {
   const letters = text.match(/\p{L}/gu) ?? [];
-  if (letters.length < 3) return { ok: true, why: '', hinglish: false, words: [] };
+  if (letters.length < 3) return { ok: true, why: '', hinglish: false, devanagari: false, words: [] };
   const nonLatin = letters.filter((ch) => !/[\u0000-\u024F]/.test(ch)).length;
-  if (nonLatin / letters.length > 0.15) {
-    return { ok: false, why: 'A large part of this message is not written in English letters.', hinglish: false, words: [] };
+  const unsupported = letters.filter((ch) => !/[\u0000-\u024F\u0900-\u097F]/.test(ch)).length;
+  if (englishOnly && nonLatin / letters.length > 0.15) {
+    return { ok: false, why: 'A large part of this message is not written in English letters.', hinglish: false, devanagari: false, words: [] };
   }
+  if (!englishOnly && unsupported / letters.length > 0.15) {
+    return { ok: false, why: 'A large part of this message is not written in English or Devanagari letters.', hinglish: false, devanagari: false, words: [] };
+  }
+  const devaWords = text.match(/[\u0900-\u097F]+/g) ?? [];
   const words = text.toLowerCase().match(/[a-z']+/g) ?? [];
   const hits = words.filter((w) => HINGLISH.has(w));
-  const distinct = [...new Set(hits)];
-  // Two Hindi words switch the Hindi lists on. So does one, unless it is also an English word.
-  // A list switched on for nothing costs little: it only ever makes a label more cautious.
-  // A list left off would let "budget 5000 ke around" pass as an exact figure.
-  const hinglish = distinct.length >= 2 || distinct.some((w) => !ALSO_ENGLISH.has(w));
-  if (englishOnly && ((distinct.length >= 3 && hits.length / Math.max(words.length, 1) >= 0.05) || distinct.length >= 5)) {
-    const shown = distinct.slice(0, 3).map((w) => `"${w}"`).join(', ');
-    return { ok: false, why: `This message mixes in Hindi words (for example ${shown}).`, hinglish: false, words: distinct };
+  const latinDistinct = [...new Set(hits)];
+  const devaDistinct = [...new Set(devaWords)];
+  // Two Hindi words switch the Hindi lists on. So does one, unless it is also an English word. Devanagari always switches them on.
+  const hinglish = devaDistinct.length > 0 || latinDistinct.length >= 2 || latinDistinct.some((w) => !ALSO_ENGLISH.has(w));
+  const distinct = [...new Set([...devaDistinct, ...latinDistinct])];
+  if (englishOnly && ((latinDistinct.length >= 3 && hits.length / Math.max(words.length, 1) >= 0.05) || latinDistinct.length >= 5)) {
+    const shown = latinDistinct.slice(0, 3).map((w) => `"${w}"`).join(', ');
+    return { ok: false, why: `This message mixes in Hindi words (for example ${shown}).`, hinglish: false, devanagari: false, words: latinDistinct };
   }
-  return { ok: true, why: '', hinglish: hinglish && !englishOnly, words: distinct };
+  return { ok: true, why: '', hinglish: hinglish && !englishOnly, devanagari: devaDistinct.length > 0 && !englishOnly, words: distinct };
 }
 
 /* ------------------------------------------------------------------ orders to a tool */
