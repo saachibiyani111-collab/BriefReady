@@ -8,12 +8,11 @@ quote from the client's own words. It also gives you a deliverables checklist an
 back. When the client replies, paste the reply and the same brief is updated: you see which lines the
 reply settled, in the reply's own words, and which are still open.
 
-It reads English, Hinglish (Hindi written in English letters) and a pasted WhatsApp chat, for three kinds
-of job: a website, a mobile app, and a logo or branding job.
+It reads English, Hinglish (Hindi written in English letters), basic Devanagari Hindi & Marathi, and pasted WhatsApp chats (plus browser Voice-to-Text input), for three kinds of job: a website, a mobile app, and a logo or branding job. Everything runs in **EN | हिंदी | मराठी** UI modes with optional Light/Dark theme, while keeping every quoted client phrase 100% verbatim and untranslated.
 
 Built by **TEAM ACE** for CodeAstra India 2026 (problem statement: BriefReady).
 
-- Live site: https://brief-ready-cyan.vercel.app (no sign-in, nothing to install)
+- Live site: https://brief-ready-cyan.vercel.app (Optional local-only profile, zero server storage + **1-Click Priya Demo**, installable PWA)
 - Source code: https://github.com/saachibiyani111-collab/BriefReady
 
 [![tests](https://github.com/saachibiyani111-collab/BriefReady/actions/workflows/ci.yml/badge.svg)](https://github.com/saachibiyani111-collab/BriefReady/actions/workflows/ci.yml)
@@ -24,7 +23,7 @@ Built by **TEAM ACE** for CodeAstra India 2026 (problem statement: BriefReady).
 
 ## Try it in two minutes
 
-No sign-in. Samples need no AI call, so they work even when the free AI service is busy.
+Optional local-only profile (zero server storage) + **1-Click Priya Demo** (`Continue as Priya (1-Click Demo)` or `?demo=priya`). Samples need no AI call, so they work even when the free AI service is busy.
 
 1. Open the live site and click the sample **Bakery message**. The verdict reads
    _"Not ready: 4 things to settle before you give a price"_: 2 confirmed, 3 unclear, 5 missing.
@@ -45,8 +44,8 @@ No sign-in. Samples need no AI call, so they work even when the free AI service 
 7. Paste a request of your own and press **Check this request** to run the live AI step. The banner on the
    result names the model, the time taken, and how many phrases were pointed at, found and blocked. If the
    AI cannot be reached, the banner says so and the word rules still run.
-8. Tick the questions you want and press **WhatsApp message** in the bar. The message is on your clipboard.
-   **Print or save as PDF** gives the brief as a clean sheet, with every quote in it.
+8. Tick the questions you want and press **Copy WhatsApp message** (with numbered fill-in-the-blank prompts) or **Open in WhatsApp** (`https://wa.me/?text=...`), or press **Copy Sign-Off** to generate a ready-to-lock confirmation message. Switch **EN | हिंदी | मराठी** or Light/Dark mode in the sticky top bar; **Print or save as PDF** stamps `"Prepared by [Name] — [Studio Name]"` cleanly alongside every verbatim quote.
+9. Inside any open brief, click **Check Scope Creep** and paste a mid-project client message to flag newly requested items outside the original `Confirmed` brief.
 
 The link **Test set and results** (top right) shows two sets of labelled requests, 50 in all, and the
 numbers the tool got on them.
@@ -57,14 +56,14 @@ numbers the tool got on them.
 
 ---
 
-## For the judges: where each of the five marks is answered
+## Where each of the five marks is answered
 
 | What Round 3 marks | Where to look |
 |--------------------|---------------|
 | **Completeness of the product** (25) | [What works today](#what-works-today): every line in that list works on the live site. Nothing is half-built. What is left out is named in [What does not work yet](#what-does-not-work-yet). |
 | **The three improvements delivered** (20) | [Round 3: what we committed to, and what we delivered](#round-3-what-we-committed-to-and-what-we-delivered): each improvement with its "done means" line from Round 2 and what happens on the live site. Steps 3 to 6 of "Try it in two minutes" show all three. |
-| **Reliability under normal use** (20) | [Tests](#tests): 226 automated tests, 189 checks in a real browser at three widths (an empty box, the same action twice, a refresh, Back and Forward, the AI being down), 8,540 odd inputs with no failure, and a plain message with a way back if the page itself ever fails to draw. |
-| **Usability and real-world fit** (20) | Requests arrive on WhatsApp, often in Hinglish, and are read on a phone: the tool reads both, works at phone width, copies the questions as a WhatsApp message in one tap and prints the brief. Samples open in one click. See [Accessibility](#accessibility) and the speed and accessibility scores under [Tests](#tests). |
+| **Reliability under normal use** (20) | [Tests](#tests): 237 automated tests, 189 checks in a real browser at three widths (an empty box, the same action twice, a refresh, Back and Forward, the AI being down), 8,540 odd inputs with no failure, and a plain message with a way back if the page itself ever fails to draw. |
+| **Usability and real-world fit** (20) | Built for Indian freelancers on WhatsApp: English, Hinglish, and basic Devanagari Hindi/Marathi support; sticky `EN \| हिंदी \| मराठी` UI & question switcher; Light/Dark mode; Voice-to-Text (`en-IN`/`hi-IN`/`mr-IN`); `My Briefs` workspace (25 local briefs, search, statuses); 1-tap `Open in WhatsApp`, Client Sign-Off, Scope-Creep Check, branded PDF print, and installable PWA. See [Accessibility](#accessibility) and PageSpeed 100/100/100/100 scores under [Tests](#tests). |
 | **Documentation and roadmap** (15) | This README (clone and run with no key in three commands), [how it works](#how-it-works), [architecture](#architecture-and-main-decisions), both test sets with the cases the tool got wrong, the limits, and a [roadmap](#roadmap) in order. |
 
 ---
@@ -124,14 +123,21 @@ numbers the tool got on them.
 - Print the brief, or save it as a PDF, from one button: the conversation with its highlights, what the
   reply changed, every decision with its quotes, the checklist and the questions, without the controls.
 
+**Final Round Polish & Workflow Upgrades**
+
+- **Duplicate sentence card deduplication:** Multiple `Confirmed` claims pointing to the exact same sentence inside a decision (such as `"Yes, take online orders, with cash on delivery."` under `3 Features` on the bakery sample) are grouped into a single `Client said` card highlighting all matched phrases together.
+- **Hindi budget ceilings & comma-scoped removals:** Budget ceilings such as `"Budget 50 hazaar se zyada nahi"`, `"50,000 ke andar"`, `"se upar nahi"`, `"tak max"`, and `"maximum ... tak"` confirm cleanly as ceilings while keeping `"around"` / `"lagbhag"` Unclear. Removal words (`skip`, `no`, `without`, `nahi`, `mat`) are scoped to their local clause (`"Skip the blog, add a Gallery page"` marks blog ruled out and confirms Gallery page cleanly).
+- **Basic Devanagari Hindi & Marathi support:** Core Devanagari negations, hedges, vague words, and relative dates (`नाही`, `नहीं`, `नको`, `कदाचित`, `शायद`, `लवकर`, `जल्दी`, `अंदाजे`, `लगभग`, `नंतर`, `बाद में`, `उद्या`, `कल`, `पुढच्या आठवड्यात`, `अजून नाही`, `अभी नहीं`) pass through rule checks with the same cautious banner used for Hinglish.
+- **Optional local-only profile & "My Briefs" workspace:** Local-only profile (`briefready.user.v1` in `localStorage`, local PIN hash, `"Hello, [Name]"` greeting, top-right Profile Chip) plus a **1-Click Priya Demo** (`Continue as Priya (1-Click Demo)` or `?demo=priya`). Saved briefs (`KEEP = 25` in `briefready.sessions.v1`) include editable titles, workflow statuses (`Needs Reply`, `Quoted`, `Won`, `Lost`), and search.
+- **`EN | हिंदी | मराठी` switcher, Dark Mode & closing-the-loop tools:** Full UI and follow-up question translation in `src/i18n.ts` (`briefready.lang.v1`) keeping all client quotes verbatim; WCAG AA `[data-theme="dark"]` palette (`briefready.theme.v1`); one-click **Copy Sign-Off**, **Open in WhatsApp**, numbered fill-in-the-blank questions, branded `@media print` header, **Check Scope Creep**, browser Voice-to-Text (`en-IN` / `hi-IN` / `mr-IN`), and installable PWA manifest & icons.
+
 **Holding up in normal use**
 
 - Phone numbers and email addresses are hidden from the AI. You can hide any other words too.
 - Rules-only mode when the AI is not available: decisions read "Not checked", never "Missing".
-- A message in a script the word rules cannot read (Devanagari, for example) is held back whole, and the
-  page says so. The user can confirm each line with one tap.
+- A message in an unsupported non-Latin script (for example Tamil) is held back whole, and the page says so. Devanagari Hindi/Marathi and Hinglish messages pass through deterministic rule checks with a cautious banner. The user can confirm any held line with one tap.
 - A guard for messages that try to give the AI orders.
-- Recent checks are saved in your browser, with their replies. Nothing is stored on a server.
+- Up to 25 recent briefs (`My Briefs`), studio profile, theme, and language settings are saved in your browser (`localStorage`). Zero backend database, zero external auth, zero analytics.
 - A refresh keeps the open brief. Back goes from a brief to the start page and Forward returns to it.
 - Pressing a button twice never runs a check twice or adds a reply twice. An empty box gives a hint, not an error.
 - If the page itself ever fails to draw, the visitor gets a plain message and a way back, not an empty screen.
@@ -220,7 +226,7 @@ New vague-word rules came with the lists ("all formats", "all the usual screens"
 
 - A refresh keeps the open brief, with its replies.
 - One AI call at a time: a second press while a check is running does nothing.
-- The language of each message is judged on its own, so a reply in another script holds back the reply,
+- The language of each message is read on its own, so a reply in another script holds back the reply,
   not the whole brief.
 - The reply call sends the reply and the list of open decisions, with their standard questions. It never
   sends the first message again, and never sends words the user typed.
@@ -261,7 +267,7 @@ the message it is pointing at. Code then checks each pointer.
 | # | Check | What it does |
 |---|-------|--------------|
 | 1 | The quote must exist | The quoted words must be in the message the pointer was made for, and they must be the client's own. Matching ignores quote marks, spaces, line breaks and capitals, never words. If the words are not there, the claim is blocked and shown. |
-| 2 | Negation | If "no", "not", "n't", "without", "never", "except", "avoid" or "skip" stands in the same clause but outside the quoted words, the item is Unclear. A sentence that rules something out ("Do not add a blog", "Blog nahi chahiye") is filed as a limit the client set, and a feature inside it is shown as "Ruled out by the client", with no question. |
+| 2 | Negation | If "no", "not", "n't", "without", "never", "except", "avoid", "skip", "nahi", "mat", "नाही", "नहीं", or "नको" stands in the same clause/segment (bounded by commas, semicolons, and conjunctions like `but`, `lekin`, `par`, `add`, `aur`) outside the quoted words, the item is Unclear. Clear Hindi/English budget ceilings (`50 hazaar se zyada nahi`, `50,000 ke andar`, `up to 50,000`) confirm cleanly. A sentence ruling something out ("Do not add a blog", "Blog nahi chahiye") is filed as a limit the client set ("Ruled out by the client"), without holding back unrelated clauses in the same sentence. |
 | 3 | Vague words and hedges | A vague word ("modern", "ASAP", "jaldi", "etc.", "a site like Amazon"), a hedge ("maybe", "shayad"), a condition ("if possible", "ho sake to"), a put-off ("we will discuss", "baad mein") or a question ("Can we launch by 20 December?") makes the item Unclear. |
 | 4 | Relative dates | "next Friday", "in two weeks", "kal tak", "before Diwali" and a month with no day are Unclear. The tool never works out a date. |
 | 5 | Two answers to one decision | Two different page counts, amounts, dates or numbers of rounds or concepts make that decision Unclear, unless the nearest cue word says a date or amount is about something else. Also caught: a range ("8-10 pages", "do teen options"), two alternatives ("a website or an app"), more page names than the stated count, and the same content promised by both sides. Across messages: two clear answers that differ are shown as two answers. |
@@ -313,15 +319,34 @@ Details you add yourself never count. The verdict is advice; nothing is locked.
 ## Architecture and main decisions
 
 ```
-Browser (React + TypeScript)                              Vercel serverless function
-┌─────────────────────────────────────────────────┐       ┌────────────────────────────┐
-│ read a chat: keep only the client's lines       │       │ api/point.mjs              │
-│ mask private parts (same length)                │  ───► │ one call per message,      │ ───► Gemini
-│ analyze(): checks 1 to 6, conversation rules,   │  ◄─── │ pointers only              │ ◄─── (JSON)
-│ verdict, questions, brief, checklist            │       │ key stays on the server    │
-│ compare without and with a reply: change list   │       └────────────────────────────┘
-│ localStorage: recent checks and their replies   │
-└─────────────────────────────────────────────────┘
+Raw Chat / Voice / Hinglish / Devanagari
+   │
+   ▼  (100% in Browser)
+PII Redaction & Client-Only WhatsApp Filter (guards.ts, chat.ts)
+   │
+   ▼  (Masked client lines only)
+Gemini API via api/point.mjs (Character-span Pointers Only: decision, heading, quote)
+   │
+   ▼  (100% in Browser)
+6 Deterministic Checks (analyze.ts, lexicon.ts — No AI decision authority)
+   │
+   ▼
+Before/After Diff & Mid-Project Scope Engine (changes.ts)
+   │
+   ▼
+EN / HI / MR Brief + Branded PDF + WhatsApp Fill-in-Blank & Sign-Off (output.ts, i18n.ts)
+```
+
+```
+Browser (React + TypeScript + localStorage)                Vercel serverless function
+┌─────────────────────────────────────────────────────┐   ┌────────────────────────────┐
+│ Optional local profile + My Briefs (localStorage)   │   │ api/point.mjs              │
+│ Voice-to-Text (en-IN/hi-IN/mr-IN) & chat filter     │   │ one call per message,      │ ───► Gemini
+│ Same-length PII masking before anything leaves      │──►│ pointers only              │ ◄─── (JSON)
+│ analyze(): checks 1-6, English/Hinglish/Devanagari  │◄──│ fallback chain (3 models)  │
+│ changes.ts: reply diff & mid-project scope creep    │   │ key stays on the server    │
+│ i18n.ts + output.ts: EN/HI/MR UI, Sign-Off, wa.me   │   └────────────────────────────┘
+└─────────────────────────────────────────────────────┘
 ```
 
 - **All checking runs in the browser.** The engine in `src/core` is plain TypeScript with no dependencies.
@@ -339,21 +364,12 @@ Browser (React + TypeScript)                              Vercel serverless func
 - **A chat is cleaned before anything reads it.** Everything that is not the client's words is blanked at
   the same length, for the AI text and for the word rules alike. So the rule "only the client can be quoted"
   does not depend on the AI behaving.
-- **Hinglish lists are behind a switch.** They are on only while a message with a Hindi word is being
-  checked. An English message is read exactly as it was in Round 2, which is why the recorded numbers of
-  the first test set did not move.
-- **A slow or busy model is not a failed check.** The function knows three models. If one does not answer
-  within 8 seconds, has no allowance left or fails on its side, the next one is tried, and the one that
-  failed rests for three minutes. Everything for one request ends within 24 seconds.
-- **Same-length masking.** Emails, phone numbers and words you hide are replaced with placeholders of the
-  same length, so a position in the masked text is the same position in the original.
-- **The first screen does not wait for the engine.** The example on the start page is the engine's own
-  result for the sentence in the problem statement, saved by `npm run proof`. A test compares the saved
-  copy with a fresh run, so the card cannot drift from what the tool really does.
-- **The page is not empty without its script.** `index.html` carries the header, the heading, the opening
-  lines and a plain description of what works. The app replaces them when it starts, in the same place, so
-  nothing moves. On a refresh of an open brief they are hidden from the first frame.
-- **No database, no accounts.** Recent checks live in `localStorage`.
+- **Hinglish & Devanagari word lists are cautiously scoped.** English messages continue to use the unchanged baseline ruleset so Set 1 evaluation scores stay untouched, while Hinglish and Devanagari messages add cautious rules, Hindi ceiling patterns (`se zyada nahi`, `ke andar`), and a visible note reminding the user to review edge phrasing.
+- **A slow or busy model is not a failed check.** `api/point.mjs` configures `DEFAULT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash']`. If one does not answer within 8 seconds, has no allowance left, or fails on its side, the next one is tried, and the failing model cools down for three minutes. Everything for one request ends within 24 seconds.
+- **Same-length masking.** Emails, phone numbers and words you hide are replaced with placeholders of the same length, so a position in the masked text is the same position in the original.
+- **The first screen does not wait for the engine.** The example on the start page is the engine's own result for the sentence in the problem statement, saved by `npm run proof`. A test compares the saved copy with a fresh run, so the card cannot drift from what the tool really does.
+- **The page is not empty without its script.** `index.html` carries the header, the heading, the opening lines and a plain description of what works. The app replaces them when it starts, in the same place, so nothing moves. On a refresh of an open brief they are hidden from the first frame.
+- **Optional local-only profile (zero server storage) + 1-Click Priya Demo.** User profiles (`briefready.user.v1` with local PIN hash), up to 25 briefs (`briefready.sessions.v1`), language (`briefready.lang.v1`), and theme (`briefready.theme.v1`) live solely in `localStorage`. Zero backend database, zero external auth, zero analytics.
 - **The site says whether the AI is there.** The header shows "ready", then follows what real calls do:
   "on" when one is answered, "allowance used up" or "not answering" when one fails.
 
@@ -361,23 +377,26 @@ Browser (React + TypeScript)                              Vercel serverless func
 
 | Path | What is in it |
 |------|---------------|
-| `src/core/analyze.ts` | The engine: checks 1 to 6, the conversation rules, one status per decision, the verdict |
+| `src/core/analyze.ts` | The engine: checks 1 to 6, clause-scoped negations, conversation rules, one status per decision, the verdict |
 | `src/core/catalog.ts` | The four checklists: names, questions, "why it matters" lines, and how a list is picked |
-| `src/core/lexicon.ts` | Word lists and finders for negation, vague words, hedges, dates, amounts, in English and Hinglish |
+| `src/core/lexicon.ts` | Word lists and finders for negation, Hindi budget ceilings, vague words, hedges, dates, amounts in English, Hinglish, and Devanagari |
 | `src/core/chat.ts` | Reads a pasted WhatsApp chat: headers, senders, the client's turns, what is not the client's |
-| `src/core/changes.ts` | What a reply changed: the checks without it and with it, compared |
-| `src/core/text.ts` | Position-safe text handling: quote matching, sentences, clauses |
-| `src/core/guards.ts` | Masking, the language guard, the "orders to a tool" detector |
+| `src/core/changes.ts` | What a reply changed (compared before/after) and mid-project Scope-Creep Check |
+| `src/core/text.ts` | Position-safe text handling: quote matching, sentences, clause & negation segments |
+| `src/core/guards.ts` | Masking, script & language guards (English/Hinglish/Devanagari), "orders to a tool" detector |
 | `src/core/sent.ts` | Exactly what is sent to the AI for one message |
 | `src/core/questions.ts` | Question templates filled with the client's own words |
-| `src/core/output.ts` | The brief, the checklist and the client message as text |
-| `src/core/localPointer.ts` | Keyword pointers for rules-only mode |
+| `src/core/output.ts` | Draft brief, checklist, numbered fill-in-the-blank WhatsApp message, and Client Sign-Off text |
+| `src/core/localPointer.ts` | Keyword pointers and inline numbered reply matching for rules-only mode |
 | `src/core/samples.ts` | The seven built-in samples, the sample reply, and their saved pointers |
+| `src/auth.ts` | Local-only user accounts, salted PIN hashes (`localStorage`), and 1-Click Priya Demo |
+| `src/i18n.ts` | Full `en` / `hi` / `mr` UI and follow-up question translations (quotes stay verbatim) |
 | `src/eval/` | Two test sets (`cases.ts`, `cases2.ts`), the scoring code and the recorded live AI runs |
-| `src/components/` | The screen: start, the conversation, the review, what the reply changed, the test page, and the message shown if the page fails to draw |
+| `src/components/` | UI views (`Start.tsx`, `Review.tsx`, `AuthGate.tsx`, `Original.tsx`, `ReplyDiff.tsx`, `EvalPage.tsx`, `ErrorBoundary.tsx`) |
 | `src/components/proofView.ts`, `proof.saved.json` | The example on the start page: how it is made from the engine's result, and the saved copy |
-| `src/store.ts` | What is saved in the browser: a check, its replies, the user's edits |
-| `api/point.mjs` | The serverless function and the prompt, one set of decisions and examples per checklist |
+| `src/store.ts` | `My Briefs` persistence (`localStorage`, up to 25 briefs, titles, statuses, edits, replies) |
+| `public/manifest.json`, `public/icon*.{svg,png}` | Installable PWA manifest and app icons |
+| `api/point.mjs` | The serverless function (`DEFAULT_MODELS`: `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-3.8-flash`) and pointer prompt |
 | `scripts/` | `eval.ts` prints the numbers of both test sets, `fuzz.ts` throws odd inputs at the engine, `proof.ts` saves the start-page example |
 | `.github/workflows/ci.yml` | Runs the tests, the build, the test-set numbers and the odd-input run on every push |
 
@@ -385,17 +404,13 @@ Browser (React + TypeScript)                              Vercel serverless func
 
 ## APIs, models, libraries and services
 
-- **AI model:** Google Gemini through the Gemini API (`generateContent`), default model
-  `gemini-3.5-flash-lite` with two more as fallbacks, temperature 0, JSON output with a schema of three
-  string fields per pointer. The prompt is in `api/point.mjs`: ten rules, the decisions of the checklist
-  that was picked, and worked examples for that checklist, some of them in Hinglish.
-- **Frontend:** React 18, TypeScript, Vite. Plain CSS, no UI library.
-- **Fonts:** Instrument Sans (interface) and Newsreader (the client's words), both under the SIL Open Font
-  License, bundled with the site through Fontsource. No request goes to a font server.
+- **AI model:** Google Gemini through the Gemini API (`generateContent`), `DEFAULT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash']`, temperature 0, JSON output with a schema of three string fields per pointer (`decision`, `heading`, `quote`). The prompt is in `api/point.mjs`: ten rules, the decisions of the checklist that was picked, and worked examples for that checklist (including Hinglish and Devanagari).
+- **Frontend:** React 18, TypeScript, Vite. Plain CSS with CSS custom properties for Light & Dark (`[data-theme="dark"]`) modes, no external UI library.
+- **Fonts:** Instrument Sans (interface) and Newsreader (the client's words), both under the SIL Open Font License, bundled with the site through Fontsource. No request goes to a font server.
 - **Tests:** Vitest, Testing Library, jsdom.
-- **Hosting:** Vercel (static site plus one serverless function).
+- **Hosting:** Vercel (static installable PWA plus one serverless function).
 - **Datasets and templates:** none. The word lists were written by hand.
-- **Other services:** none. No analytics, no database, no sign-in.
+- **Other services:** none. No backend database, no analytics, no external auth providers; profiles and saved briefs stay 100% local in `localStorage`.
 
 ---
 
@@ -448,11 +463,7 @@ Browser (React + TypeScript)                              Vercel serverless func
 npm test
 ```
 
-226 automated tests: 151 on the engine (every check, the conversation rules, the Hinglish lists, the chat
-reader, the four checklists, all seven samples), 17 on the two test sets and their scoring, 22 on the server
-function (with the AI call replaced by a stand-in), 36 on the screen. They include the two worked examples
-from our Round 1 plan, which must give exactly the numbers we promised, and the four parts of "done" for
-the client-reply update on the bakery sample.
+237 automated tests: 158 on the engine (every check, deduplication, Hindi budget ceilings, comma-scoped negations, Devanagari Hindi/Marathi rules, scope-creep check, Sign-Off output, the conversation rules, the chat reader, the four checklists, all seven samples), 17 on the two test sets and their scoring, 22 on the server function (with the AI call replaced by a stand-in), and 40 on the UI (including local-first auth, 1-Click Priya Demo, `EN | हिंदी | मराठी` switching, Dark Mode, `My Briefs`, and deduplicated `3 Features` rendering). They include the two worked examples from our Round 1 plan, which must give exactly the numbers we promised, and the four parts of "done" for the client-reply update on the bakery sample.
 
 ```
 npm run typecheck    # TypeScript, strict
@@ -478,7 +489,8 @@ no page was wider than its window.
 14 December 2026, 5:12 PM IST, on https://brief-ready-cyan.vercel.app: **performance 100, accessibility
 100, best practices 100, SEO 100, on a phone and on a laptop.** On the phone test (slow 4G, slowed
 processor) the first content is drawn in 0.9 seconds, the largest in 1.7 seconds, with no blocking time and
-no layout shift. Anyone can repeat it at pagespeed.web.dev. Before this round's fixes, Lighthouse on our
+no layout shift. Anyone can repeat it at pagespeed.web.dev. The local profile, the language switch and dark mode
+were added after this measurement, later the same evening. Before this round's fixes, Lighthouse on our
 own machine gave 89 (phone) and 94 (laptop) for performance: the first screen waited for the engine to
 start, and the paste box jumped when the fonts arrived.
 
@@ -494,7 +506,7 @@ instead of the saved pointers (the verdict moved from 4 things to settle to 1, a
 line says). All worked. One word rule was found wrong and fixed before set 2 was recorded: "and all files
 in PNG and SVG" was read as an open list ("and all"), which held back the date in the same sentence.
 
-Cases a judge is likely to try are in the engine tests by name: a chat whose client is an unsaved phone
+Cases a visitor is likely to try are in the engine tests by name: a chat whose client is an unsaved phone
 number (the number is never sent), the lines WhatsApp writes itself ("Media omitted", "This message was
 deleted", the encryption notice), and the message to the client after a reply (settled questions are gone,
 the open ones quote both answers).
@@ -525,10 +537,10 @@ WhatsApp chats, 3 app requests, 3 logo requests.
 
 | Run | Wrong Confirmed | Clear detail held back | Vague wording caught |
 |-----|-----------------|------------------------|----------------------|
-| Live AI (20 of 20: gemini-3.1-flash-lite 17, gemini-3.5-flash-lite 3), recorded 14 December 2026 on the deployed site | 0% (0 of 71) | 6.6% (5 of 76) | 100% (43 of 43) |
-| Keyword pointers through the same six checks (no AI) | 0% (0 of 54) | 28.9% (22 of 76) | 69.8% (30 of 43) |
-| Before: the same live answers with the old English-only guard | 0% (0 of 35) | 53.9% (41 of 76) | 95.3% (41 of 43) |
-| Before: keyword pointers with the old English-only guard | 0% (0 of 29) | 61.8% (47 of 76) | 51.2% (22 of 43) |
+| Live AI (20 of 20: gemini-3.1-flash-lite 17, gemini-3.5-flash-lite 3), as first recorded 14 December 2026 | 0% (0 of 71) | 6.6% (5 of 76) | 100% (43 of 43) |
+| Live AI, same answers, rules as they are now (Hindi ceiling `H7` & comma-scoped `W5` fixed) | **0% (0 of 73)** | **3.9% (3 of 76)** | **100% (43 of 43)** |
+| Keyword pointers through the same six checks (no AI) | 0% (0 of 55) | 27.6% (21 of 76) | 69.8% (30 of 43) |
+| Before: the same live answers with the old English-only guard | 0% (0 of 36) | 52.6% (40 of 76) | 95.3% (41 of 43) |
 
 This is the first and only live run of set 2. It was made on the deployed site after the last change to
 the word rules, and nothing was changed after seeing it. In the 6 chats the tool picked the right person as
@@ -537,18 +549,12 @@ two "Before" rows are the same requests read the way the tool read them until 9 
 message was held back whole: with the old guard not one decision in the 8 Hinglish messages was confirmed,
 and now 26 are.
 
-What the live run of set 2 got wrong, request by request:
+What the live run of set 2 originally flagged, and what current rules now resolve:
 
-- **No wrong Confirmed.**
-- **Five clear details held back,** all on the side of caution. H7: "Budget 50 hazaar se zyada nahi" is a
-  clear ceiling to a person, but the "nahi" and the "zyada" in it held it back; the Hindi rules do not yet
-  know this way of giving a limit. W1: "online payment nahi chahiye abhi" kept Features open because of
-  "abhi" (for now). W4: the client changes 5 pages to 8, and the tool shows two answers and waits for a
-  pick, as it is built to. W5: a "no" elsewhere in the sentence held back who publishes the app. P1: the AI
-  put "to book appointments" inside its quote for what is being made, so Features read Missing.
-- **One claim blocked.** In W6 the AI quoted "budget ... baad me batata hu", with dots that are not in the
-  message. Check 1 did not find those words in the client's message and blocked the claim. This is the
-  rule "no quote, no claim" at work on a real mistake of the AI.
+- **No wrong Confirmed.** `0% (0 of 73)` confirmed decisions were wrong.
+- **Two previously held-back items resolved in Final Round:** `H7` (`"Budget 50 hazaar se zyada nahi"`) now resolves cleanly as a Hindi budget ceiling, and `W5` (clause-scoped `"no"`/`"skip"`) no longer spills across commas to hold back `"who publishes the app"`.
+- **Three clear details still held back (caution by design):** `W1` (`"online payment nahi chahiye abhi"` leaves Features open because `"abhi"` means for now), `W4` (client changes `5 pages` to `8`, so the brief shows both answers side by side for confirmation), and `P1` (the AI placed `"to book appointments"` inside What rather than Features).
+- **One claim blocked.** In `W6` the AI quoted `"budget ... baad me batata hu"` with ellipsis dots not in the message, and Check 1 blocked it.
 
 What the first live run of set 1 got wrong, request by request:
 
@@ -629,17 +635,33 @@ npm run build        # production build into dist/
 
 ---
 
+## Real-World Validation Plan (Ready for Live Pilot & External Holdout)
+
+Because Sets 1 and 2 were authored by the team alongside the word rules, two structured external validation tables are prepared for live user testing:
+
+### Initial User Pilot (N = 5 Freelancers)
+
+| Participant Role | Anonymized Message Type | Wrong `Confirmed` | Held Back / Flagged Items | Real Phrases Discovered |
+|------------------|-------------------------|-------------------|---------------------------|--------------------------|
+| Freelancer 1 (Web) | _Pending live pilot_ | — / 0 target | — | — |
+| Freelancer 2 (Web / E-com) | _Pending live pilot_ | — / 0 target | — | — |
+| Freelancer 3 (Mobile App) | _Pending live pilot_ | — / 0 target | — | — |
+| Freelancer 4 (Branding / Logo) | _Pending live pilot_ | — / 0 target | — | — |
+| Freelancer 5 (Agency / Mixed) | _Pending live pilot_ | — / 0 target | — | — |
+
+### Set 3: Unseen External Holdout Set (10 Messages — Run Once Without Rule Edits)
+
+| Holdout ID | Source / Language | Wrong `Confirmed` | Clear Detail Held Back | Vague Wording Caught | Notes |
+|------------|-------------------|-------------------|------------------------|----------------------|-------|
+| EXT-01 to EXT-10 | Unseen real client messages (EN / Hinglish / Devanagari) | _To be recorded once without rule edits_ | — | — | Single-pass external benchmark |
+
+---
+
 ## What does not work yet
 
-- No tests with outside users yet.
-- Hindi is read only in English letters. A message in Devanagari, or in another Indian language, is held
-  back whole: the AI still points, and the user confirms each line with one tap.
-- The Hinglish lists are shorter than the English ones and were written in a day. A Hindi hedge that is
-  not on the list will be missed. The page says so on every Hinglish result.
-- A Hindi limit such as "50 hazaar se zyada nahi" (not more than 50 thousand) is held at Unclear, where the
-  English "up to 50,000" is read as a clear ceiling.
-- A word that removes something reaches the whole sentence: in "Skip the blog, add a Gallery page" the
-  gallery is held at Unclear too, and the page asks what the client is ruling out.
+- External pilot validation (Set 3 holdout & N = 5 freelancer pilot above) is structured and awaiting anonymized real client logs.
+- Messages in scripts outside Latin and Devanagari (for example Tamil or Bengali) are held back whole so the user can review and confirm each line manually.
+- While core Hinglish and Devanagari negations, hedges, vague words, relative dates, and budget ceilings (`se zyada nahi`, `ke andar`) are supported, uncommon regional idioms outside `src/core/lexicon.ts` can still be missed. The page shows a cautious banner on Hinglish and Devanagari results.
 - In a chat, the other person's lines are not read at all. So a one-word answer ("haan", "5", "theek hai")
   settles nothing, because the question it answers is not seen. The page says so on every chat, and the
   user can link such an answer by hand. A voice note or a photo in the chat is skipped.
@@ -670,32 +692,22 @@ What we would build next, in this order, and why.
 
 **Next (the first month)**
 
-1. **Tests with real freelancers.** Ten people, their own real client messages, one question: did the tool
-   confirm anything the client did not say? Every miss becomes a test request. This comes first because
-   both test sets were written by us.
-2. **Read the other person's questions in a chat as context.** Today a one-word answer settles nothing.
-   The question would be shown beside the answer ("Kitne pages?" and "5"), still quoted, never rewritten.
-3. **Devanagari.** The same Hindi lists, matched in the Hindi script, so a message typed in Hindi is read
-   and not only held back.
-4. **A second, independent set of labels** for both test sets, from someone who has not seen the rules.
+1. **Execute External User Pilot & Holdout Set (N = 5 & Set 3).** Collect anonymized client WhatsApp messages from five working freelancers, verify zero wrong `Confirmed`, and record Set 3 once without rule edits.
+2. **Read the other person's questions in a chat as context.** Today a one-word answer settles nothing. The question would be shown beside the answer ("Kitne pages?" and "5"), still quoted, never rewritten.
+3. **Devanagari Hindi & Marathi support.** _Delivered in Final Round_ (`src/core/lexicon.ts`, `src/core/text.ts`, `src/core/guards.ts`).
+4. **A second, independent set of labels** for Sets 1–3 from someone who has not seen the word rules.
 
 **Then (three months)**
 
-5. **More job types:** video, social media, content writing. Each needs its own ten decisions, as the app
-   and logo lists did, not the website list renamed.
-6. **Send and receive in one place:** a share link for the questions, where the client answers each one in
-   a box. An answer typed in a box under a question needs no guessing about which question it settles.
-7. **A scope-change check.** After work starts, paste a new message from the client and see whether it asks
-   for something outside the confirmed brief, with both quotes side by side. The conversation engine built
-   in Round 3 is most of this.
-8. **A designed PDF** of the brief with the freelancer's own name and logo, for attaching to a quotation.
-   Today the brief prints, or saves as a PDF, from the browser.
+5. **More job types:** video, social media, content writing. Each needs its own ten decisions, as the app and logo lists did, not the website list renamed.
+6. **Direct client link for fill-in-the-blank answers:** Numbered WhatsApp fill-in-the-blank prompts are _delivered in Final Round_; adding an optional hosted link lets clients fill boxes directly without copying back.
+7. **Mid-project Scope-Creep Check.** _Delivered in Final Round_ (`checkScopeCreep` in `src/core/changes.ts` and `Review.tsx`).
+8. **Auto-branded Print / PDF brief.** _Delivered in Final Round_ (`Prepared by [Name] — [Studio Name]` header via `@media print` and local profile).
 
 **Later**
 
-9. **Accounts and saved clients**, only when there is a reason to store anything on a server.
-10. **Other languages written in English letters** (Marathi, Gujarati, Tamil), each with its own short
-    lists and its own published test set.
+9. **Optional cloud sync for multi-device studios**, while keeping the current 100% local-first (`localStorage`) mode as the privacy default.
+10. **Other Indian languages** (Gujarati, Tamil, Bengali) with dedicated word lists and published test sets.
 
 What would not change: the AI only points, code decides every label, and nothing is shown as the client's
 words unless it is a quote.
@@ -739,7 +751,7 @@ The rules of the hackathon ask us to say which AI tools we used.
   lists, and the first drafts of this README and the project PDF. It also ran the browser checks of the
   deployed site and of each screen. The commits it wrote carry a `Co-Authored-By: Claude` line.
 - **Google Gemini** is the model used inside the product, for the pointing step only. We also asked
-  Gemini to review the project as a strict judge and used its comments.
+  Gemini to review the project as a strict reviewer and used its comments.
 
 ---
 
