@@ -6,7 +6,10 @@
  * message. Code checks every pointer and decides every label.
  */
 
-/** The ten decisions a freelancer needs settled for a website job. */
+/**
+ * Every decision BriefReady knows. A checklist is a list of ten of them (five for the general list).
+ * The first ten are the website list. The next four belong to a mobile app, the last five to logo and branding work.
+ */
 export type DecisionId =
   | 'what'
   | 'pages'
@@ -17,9 +20,18 @@ export type DecisionId =
   | 'budget'
   | 'design'
   | 'revisions'
-  | 'hosting';
+  | 'hosting'
+  | 'platforms'
+  | 'accounts'
+  | 'publishing'
+  | 'support'
+  | 'usage'
+  | 'concepts'
+  | 'rights'
+  | 'nametext'
+  | 'formats';
 
-/** A pointer may also carry a stated point that fits none of the ten decisions. */
+/** A pointer may also carry a stated point that fits none of the decisions. */
 export type DecisionSlot = DecisionId | 'none';
 
 /** The five headings a stated point is filed under. */
@@ -34,7 +46,8 @@ export type Status = 'confirmed' | 'unclear' | 'missing' | 'not-checked';
 /** Where the pointers came from. */
 export type Mode = 'ai' | 'sample' | 'rules';
 
-export type ChecklistKind = 'website' | 'general';
+/** Which checklist a request is checked against. */
+export type ChecklistKind = 'website' | 'app' | 'brand' | 'general';
 
 /** Who pointed at the words. */
 export type Origin = 'ai' | 'rule' | 'user';
@@ -74,6 +87,45 @@ export interface Reason {
   kind: ReasonKind;
   word: string;
   text: string;
+  /** For two answers given in two messages: the question to send, with both quotes in it. */
+  ask?: string;
+}
+
+/**
+ * One message of a conversation: the first message, or a reply pasted later.
+ * All of them sit in one text, so every position means the same thing everywhere.
+ */
+export interface Part extends Span {
+  /** 0 is the first message, 1 the first reply. */
+  index: number;
+  /** "the first message", "the reply", "reply 2". */
+  name: string;
+  /** Where this message's pointers came from. */
+  mode: Mode;
+  /** Set when this message is a pasted WhatsApp chat: who is in it, and whose lines are read as the client's. */
+  chat?: { senders: { name: string; messages: number }[]; client: string; guessed: boolean };
+}
+
+/**
+ * One stretch of the client's own words, in the order they were written.
+ * A plain message is one turn. A pasted chat has one turn each time the client speaks.
+ * The conversation rules ("a later clear answer settles an earlier vague one") run turn by turn.
+ */
+export interface Turn extends Span {
+  index: number;
+  /** The pasted message this turn is in. */
+  part: number;
+  /** "the first message", "the reply", "the 10:15 pm message". */
+  name: string;
+  /** The time on the chat header, when there is one. */
+  time?: string;
+}
+
+/** A reply from the client, checked the same way as the first message. */
+export interface ReplyInput {
+  text: string;
+  pointers: unknown;
+  mode?: Mode;
 }
 
 export interface Item {
@@ -98,6 +150,17 @@ export interface Item {
   suggestion: boolean;
   /** The client ruled this out in so many words ("Do not add a blog"), so there is nothing to ask. */
   ruledOut: boolean;
+  /** Which message of the conversation the words are in: 0 is the first message. */
+  part: number;
+  /** Which turn of the conversation the words are in. Same as `part` unless a message is a pasted chat. */
+  turn: number;
+  /** A later message gave a clear answer to this, so it no longer needs asking. The words stay on show. */
+  answered: boolean;
+  /**
+   * The client gave two answers and the user picked the other one. This one stays on show, exactly as the
+   * client wrote it, but it is not used: it confirms nothing, blocks nothing and rules nothing out.
+   */
+  setAside: boolean;
 }
 
 /** A pointer that failed check 1. It is shown, never used. */
@@ -105,6 +168,8 @@ export interface Blocked {
   pointer: Pointer;
   why: 'not-found' | 'too-long' | 'empty';
   origin: Origin;
+  /** Which message the pointer was made for. A quote must be in that message, not in another one. */
+  part: number;
 }
 
 /** A detail the user typed. It is never treated as something the client said. */
@@ -171,7 +236,16 @@ export interface Counts {
 }
 
 export interface Analysis {
+  /** The whole conversation as one text: the first message, then each reply after a blank line. */
   text: string;
+  /** Where each message starts and ends in `text`. One entry when there is no reply. */
+  parts: Part[];
+  /** The client's turns, in order. One per message, or one each time the client speaks in a pasted chat. */
+  turns: Turn[];
+  /** Every stretch that is not the client's own words (chat headers, the other person's lines). Never quoted. */
+  outside: Span[];
+  /** Hindi words in English letters were noticed, so the Hinglish word lists were used too. */
+  hinglish: string[];
   /** What was (or would be) sent to the AI: same length as `text`, private parts replaced. */
   masked: string;
   kind: ChecklistKind;

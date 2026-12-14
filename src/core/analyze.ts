@@ -16,12 +16,13 @@
  */
 import type {
   Added, Analysis, Blocked, ChecklistKind, Counts, DecisionId, DecisionSlot, DecisionState, Heading,
-  Item, Mode, Origin, Pointer, Reason, Span, Status, Summary, UserLink, Verdict,
+  Item, Mode, Origin, Part, Pointer, Reason, ReplyInput, Span, Status, Summary, Turn, UserLink, Verdict,
 } from './types';
-import { canon, clip, contains, findQuote, normalise, overlaps, splitClauses, splitSegments, splitSentences, stripJoiner, wordsOf } from './text';
+import { canon, clip, contains, findQuote, hinglishOn, normalise, overlaps, setHinglish, splitClauses, splitSegments, splitSentences, stripJoiner, wordsOf } from './text';
+import { blank, readChat } from './chat';
 import * as lex from './lexicon';
 import { findInjection, findPrivateSpans, languageGuard, maskText, type MaskSpan } from './guards';
-import { DECISIONS, DECISION_IDS, HEADINGS, detectKind, headingFor, listFor } from './catalog';
+import { DECISION_IDS, HEADINGS, detectKind, headingFor, listFor, tierFor } from './catalog';
 import { buildQuestions } from './questions';
 
 export interface AnalyzeInput {
@@ -33,7 +34,32 @@ export interface AnalyzeInput {
   removed?: string[];
   added?: Added[];
   kind?: ChecklistKind;
+  /** What the client wrote back, in order. Each reply is checked like the first message. */
+  replies?: ReplyInput[];
+  /** In a pasted chat: whose lines are the client's. Left out, the tool picks the person asking for the work. */
+  client?: string;
+  /** Where the client gave two answers and the user picked one: the ids of the answers that were NOT picked. */
+  setAside?: string[];
+  /** Hold a Hinglish message back whole, as the tool did until 9 December 2026. For comparing old and new. */
+  englishOnly?: boolean;
 }
+
+/** What stands between two messages of a conversation in the one text they share. */
+export const BREAK = '\n\n';
+
+/** "the first message", "the reply", "reply 2". */
+const partName = (index: number, replies: number): string =>
+  index === 0 ? 'the first message' : replies === 1 ? 'the reply' : `reply ${index}`;
+const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** Decisions whose answer is a list. A reply about one thing on the list does not settle the others. */
+const LISTS_OF_THINGS = new Set<string>(['features', 'usage', 'formats', 'platforms']);
+const FILLER = new Set([
+  'the', 'and', 'for', 'with', 'our', 'your', 'also', 'please', 'add', 'yes', 'take', 'want', 'need', 'make', 'have',
+  'that', 'this', 'too', 'after', 'all', 'now', 'later', 'maybe', 'possible', 'should', 'would', 'could', 'can', 'will',
+]);
+const contentWords = (quote: string): string[] =>
+  (quote.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 3 && !FILLER.has(w));
 
 /** Accept whatever came back from the AI and keep only well-formed three-slot pointers. */
 export function sanitisePointers(raw: unknown): Pointer[] {
@@ -91,9 +117,23 @@ const CONDITION_START = /^(?:only\s+)?(?:if|unless|provided|providing|depending|
 export function pointsBack(c: string, span: Span): boolean {
   const t = stripJoiner(c.slice(span.start, span.end));
   if (REJECTS.some((re) => re.test(t)) || OBJECT_PRONOUN_END.test(t.trim())) return true;
+  const hi = hinglishOn();
+  if (hi && REJECTS_HI.some((re) => re.test(t))) return true;
   const words = wordsOf(t);
-  return words.length > 0 && words.length <= 6 && words.every((w) => ELLIPTICAL.has(w));
+  return words.length > 0 && words.length <= 6 && words.every((w) => ELLIPTICAL.has(w) || (hi && ELLIPTICAL_HI.has(w)));
 }
+
+/* Hinglish: "ye abhi nahi", "rehne do", "baad mein dekhte hain" point back in the same way. */
+const REJECTS_HI: RegExp[] = [
+  /(?<![\p{L}])(?:ye|yeh|wo|woh|isko|usko|iski|uski|iska|uska|isse|usse)\s+(?:\w+\s+){0,2}?(?:nahi|nahin|nhi|mat)(?![\p{L}])/iu,
+  /(?<![\p{L}])(?:rehne\s+do|rehne\s+dijiye|rehne\s+dete\s+hain|chhod\s+do|chod\s+do|hata\s+do|hatao|nikal\s+do)(?![\p{L}])/iu,
+];
+const ELLIPTICAL_HI = new Set([
+  'nahi', 'nahin', 'nhi', 'abhi', 'baad', 'bad', 'mein', 'me', 'main', 'shayad', 'dekhte', 'dekhenge', 'hain', 'hai', 'pata',
+  'zaruri', 'zaroori', 'jaruri', 'chahiye', 'mat', 'karo', 'karna', 'rehne', 'do', 'filhal', 'filhaal', 'phir', 'fir', 'kabhi',
+  'ho', 'sake', 'to', 'toh', 'agar', 'lekin', 'magar', 'ye', 'yeh', 'wo', 'woh', 'isko', 'usko', 'iski', 'uski', 'zarurat',
+  'zaroorat', 'jarurat', 'koi', 'bhi', 'pakka', 'ke', 'liye', 'ki', 'ka', 'haan', 'han', 'ji', 'theek', 'thik', 'accha', 'acha',
+]);
 
 /** Inside one sentence, a clause that opens with a condition also points back. */
 const hangsOnEarlier = (c: string, span: Span): boolean =>
@@ -115,9 +155,16 @@ export function questionKind(c: string, sentence: Span): 'none' | 'request' | 'q
   const t = c.slice(sentence.start, sentence.end).trim();
   const body = t.replace(GREETING, '');
   const marked = /\?["')\]]*$/.test(t);
-  if (!marked && !INVERTED.test(body)) return 'none';
-  return REQUEST.test(body) ? 'request' : 'question';
+  const hi = hinglishOn();
+  if (!marked && !INVERTED.test(body) && !(hi && QUESTION_HI.test(body))) return 'none';
+  return REQUEST.test(body) || (hi && REQUEST_HI.test(body)) ? 'request' : 'question';
 }
+
+/** Hinglish: a sentence that opens with "kya", "kitne", "kab" is a question even with no question mark. */
+const QUESTION_HI = /^(?:kya|kitna|kitne|kitni|kab|kaise|kaun|kaunsa|kahan|kis)(?![\p{L}])/iu;
+/** "kitna lagega", "kab tak ho jayega", "bana sakte ho": asking the freelancer for a price, a time or the job itself. */
+const REQUEST_HI =
+  /(?<![\p{L}])(?:kitna\s+(?:lagega|lagenge|charge|paisa|paise|kharcha|kharch|cost|time|din|hoga)|kitne\s+(?:paise|rupaye|rupay|din|me|mein|ka|ki|hazaar|hazar)|kitne\s+(?:din|time)|kya\s+(?:rate|charge|price|cost)|kab\s+tak\s+(?:ho|ban|mil|de|kar|ready)|(?:bana|banwa|kar|design\s+kar)\s+(?:sakte|sakti|doge|dogi|denge|dengi|paoge|paogi|do\s+ge)|ho\s+(?:jayega|jayegi|jaega|sakta\s+hai)\s*\??$|quotation|quote\s+(?:bhejo|bhej|do|de))(?![\p{L}])/iu;
 
 /* ------------------------------------------------------------------ the engine */
 
@@ -129,6 +176,13 @@ const LIMIT_CLAUSE =
 
 /** The other common way to rule something out: "online payment is not needed". */
 const LIMIT_TAIL = /(?<![\p{L}])(?:(?:is|are|was|were)\s+)?not\s+(?:needed|required|necessary|wanted)(?![\p{L}])/iu;
+
+/** Hinglish: the thing comes first and the "no" after it. "blog nahi chahiye", "payment mat rakho", "blog ki zarurat nahi". */
+const LIMIT_TAIL_HI =
+  /(?<![\p{L}])(?:(?:nahi|nahin|nhi|nahee)\s+(?:chahiye|chahie|chaiye|chahiyeh|karna|karni|karne|rakhna|rakhni|rakho|dalna|dalni|dalo|banana|banani|lagana|lagani|hona|hoga|hogi|dena|lena|add\s+karna|include\s+karna)|mat\s+(?:karo|karna|rakho|rakhna|dalo|dalna|banao|banana|lagao|lagana|do|dena|jodo|jodna|add\s+karo|include\s+karo)|(?:ki|ka|ke)\s+(?:zaroorat|zarurat|jarurat|need)\s+(?:nahi|nahin|nhi)(?:\s+hai)?)(?![\p{L}])/iu;
+const LIMIT_CLAUSE_HI = /^(?:(?:aur|lekin|par|bas)\s+)*bina\s+/i;
+const isLimit = (body: string): boolean =>
+  LIMIT_CLAUSE.test(body) || LIMIT_TAIL.test(body) || (hinglishOn() && (LIMIT_TAIL_HI.test(body) || LIMIT_CLAUSE_HI.test(body)));
 
 /** A budget is usually given as a ceiling. "Max 15,000" is a clear budget, not an approximate one. */
 const CEILING = /^(?:max|maximum|up to|upto|not more than|no more than|under|below|within|less than|at most)$/i;
@@ -159,18 +213,85 @@ const hasUrl = (s: string): boolean => /(?:https?:\/\/|www\.)\S+|[\w-]+\.(?:com|
 const quoted = (list: string[]): string => [...new Set(list)].map((w) => `"${w}"`).join(' and ');
 
 export function analyze(input: AnalyzeInput): Analysis {
-  const text = input.text ?? '';
-  const c = canon(text);
+  try {
+    return run(input);
+  } finally {
+    setHinglish(false);
+  }
+}
+
+function run(input: AnalyzeInput): Analysis {
+  // A conversation is one text: the first message, then each reply after a blank line.
+  // Positions in the first message never move, so a link or a removal made before a reply stays valid.
   const mode = input.mode;
+  const replies = (input.replies ?? []).filter((r) => r && typeof r.text === 'string' && r.text.trim() !== '');
+  const messages = [input.text ?? '', ...replies.map((r) => r.text)];
+  const text = messages.join(BREAK);
+  const parts: Part[] = [];
+  messages.reduce((at, m, index) => {
+    parts.push({ index, start: at, end: at + m.length, name: partName(index, replies.length), mode: index === 0 ? mode : (replies[index - 1].mode ?? mode) });
+    return at + m.length + BREAK.length;
+  }, 0);
+  const partAt = (pos: number): number => {
+    for (let i = parts.length - 1; i > 0; i--) if (pos >= parts[i].start) return i;
+    return 0;
+  };
+  // A pasted chat has two voices. Only the client's own lines count: everything else is blanked
+  // before the AI text is made and before any rule runs, so it can never be quoted.
+  const outside: Span[] = [];
+  const turns: Turn[] = [];
+  const inside: Span[] = [];
+  for (const p of parts) {
+    const chat = readChat(text.slice(p.start, p.end), input.client);
+    if (!chat) {
+      turns.push({ index: turns.length, part: p.index, start: p.start, end: p.end, name: p.name });
+      inside.push({ start: p.start, end: p.end });
+      continue;
+    }
+    p.chat = { senders: chat.senders, client: chat.client, guessed: chat.guessed };
+    for (const o of chat.outside) outside.push({ start: p.start + o.start, end: p.start + o.end });
+    for (const t of chat.turns) {
+      const same = turns.filter((x) => x.part === p.index && x.time === t.time).length;
+      const name = `the ${t.time} message${same ? ` (${same + 1})` : ''}`;
+      turns.push({ index: turns.length, part: p.index, start: p.start + t.start, end: p.start + t.end, name, time: t.time });
+      // In a chat every line is its own sentence: a line break there is never a wrapped line.
+      for (const b of t.bodies) {
+        let at = p.start + b.start;
+        for (const line of text.slice(p.start + b.start, p.start + b.end).split('\n')) {
+          if (line.trim() !== '') inside.push({ start: at, end: at + line.length });
+          at += line.length + 1;
+        }
+      }
+    }
+    // A chat in which the client wrote no words at all still needs a turn to hang its (empty) result on.
+    if (!chat.turns.length) turns.push({ index: turns.length, part: p.index, start: p.start, end: p.start, name: p.name });
+  }
+  const turnAt = (pos: number): number => {
+    for (let i = turns.length - 1; i > 0; i--) if (pos >= turns[i].start) return i;
+    return 0;
+  };
+  const isOutside = (span: Span): boolean => outside.some((o) => o.start < span.end && span.start < o.end);
+  const own = blank(text, outside);
+  const c = canon(own);
+  // The language is judged message by message: a reply in another script holds back the reply, not the whole brief.
+  const guards = parts.map((p) => languageGuard(c.slice(p.start, p.end), input.englishOnly));
+  const unread = guards.findIndex((g) => !g.ok);
+  const english = {
+    ok: unread < 0,
+    why: unread < 0 ? '' : parts.length > 1 ? `${cap(parts[unread].name)}: ${guards[unread].why.charAt(0).toLowerCase()}${guards[unread].why.slice(1)}` : guards[unread].why,
+    hinglish: guards.some((g) => g.hinglish),
+    words: [...new Set(guards.flatMap((g) => (g.hinglish ? g.words : [])))],
+  };
+  setHinglish(english.hinglish);
   const privateSpans: MaskSpan[] = [
     ...findPrivateSpans(text),
     ...(input.hidden ?? []).map((h) => ({ start: h.start, end: h.end, kind: 'hidden' as const })),
   ];
-  const masked = maskText(text, privateSpans);
+  const masked = blank(maskText(text, privateSpans), outside);
   const hay = normalise(masked);
-  const sentences = splitSentences(c);
-  const clauses = sentences.map((s) => splitClauses(c, s));
-  const english = languageGuard(text);
+  // Sentences never run from one message into the next, or across a chat header.
+  const sentences = inside.flatMap((seg) => splitSentences(c.slice(seg.start, seg.end)).map((x) => ({ start: x.start + seg.start, end: x.end + seg.start })));
+  const clauses = sentences.map((x) => splitClauses(c, x));
   const injection = findInjection(c, sentences);
   const whole: Span = { start: 0, end: c.length };
 
@@ -199,6 +320,8 @@ export function analyze(input: AnalyzeInput): Analysis {
     while (start < end && /\s/.test(text[start])) start++;
     while (end > start && /\s/.test(text[end - 1])) end--;
     if (end <= start) return null;
+    // Words that are not the client's own (a chat header, the other person's line) are never quoted.
+    if (isOutside({ start, end })) return null;
     const first = sentences[sentenceIndex(start)];
     const last = sentences[sentenceIndex(end - 1)];
     return {
@@ -216,6 +339,10 @@ export function analyze(input: AnalyzeInput): Analysis {
       limit: false,
       suggestion: false,
       ruledOut: false,
+      part: partAt(start),
+      turn: turnAt(start),
+      answered: false,
+      setAside: false,
       ...extra,
     };
   };
@@ -224,30 +351,36 @@ export function analyze(input: AnalyzeInput): Analysis {
   let items: Item[] = [];
   const blocked: Blocked[] = [];
   let duplicates = 0;
-  const pointers = sanitisePointers(input.pointers);
-  const pointerOrigin: Origin = mode === 'rules' ? 'rule' : 'ai';
-  for (const p of pointers) {
-    const q = p.quote.trim();
-    if (!q) {
-      blocked.push({ pointer: p, why: 'empty', origin: pointerOrigin });
-      continue;
+  // Every message has its own pointers, and a quote must be in the message it was made for:
+  // a pointer made for the reply cannot claim words from the first message, or the other way round.
+  const pointerSets = [{ raw: input.pointers, part: parts[0] }, ...replies.map((r, i) => ({ raw: r.pointers, part: parts[i + 1] }))];
+  let pointerCount = 0;
+  for (const set of pointerSets) {
+    const pointerOrigin: Origin = set.part.mode === 'rules' ? 'rule' : 'ai';
+    for (const p of sanitisePointers(set.raw)) {
+      pointerCount++;
+      const q = p.quote.trim();
+      if (!q) {
+        blocked.push({ pointer: p, why: 'empty', origin: pointerOrigin, part: set.part.index });
+        continue;
+      }
+      if (q.length > 400) {
+        blocked.push({ pointer: p, why: 'too-long', origin: pointerOrigin, part: set.part.index });
+        continue;
+      }
+      const hits = findQuote(hay, q).filter((h) => h.start >= set.part.start && h.end <= set.part.end && !isOutside(h));
+      if (!hits.length) {
+        blocked.push({ pointer: p, why: 'not-found', origin: pointerOrigin, part: set.part.index });
+        continue;
+      }
+      const free = hits.find((h) => !items.some((it) => it.decision === p.decision && overlaps(it, h)));
+      if (!free) {
+        duplicates++;
+        continue;
+      }
+      const it = make(p.decision, p.heading, free, pointerOrigin, { suggestion: set.part.mode === 'rules' });
+      if (it) items.push(it);
     }
-    if (q.length > 400) {
-      blocked.push({ pointer: p, why: 'too-long', origin: pointerOrigin });
-      continue;
-    }
-    const hits = findQuote(hay, q);
-    if (!hits.length) {
-      blocked.push({ pointer: p, why: 'not-found', origin: pointerOrigin });
-      continue;
-    }
-    const free = hits.find((h) => !items.some((it) => it.decision === p.decision && overlaps(it, h)));
-    if (!free) {
-      duplicates++;
-      continue;
-    }
-    const it = make(p.decision, p.heading, free, pointerOrigin, { suggestion: mode === 'rules' });
-    if (it) items.push(it);
   }
 
   /* ---- words the user pointed at: same checks, no shortcut ------------------------ */
@@ -264,7 +397,8 @@ export function analyze(input: AnalyzeInput): Analysis {
     userLinked++;
   }
 
-  const kind = input.kind ?? detectKind(c, items.map((i) => i.decision));
+  // The checklist is picked from the first message. A reply that mentions a website does not turn an app job into one.
+  const kind = input.kind ?? detectKind(c.slice(0, parts[0].end), items.filter((i) => i.part === 0).map((i) => i.decision));
   const list = listFor(kind);
 
   /* ---- a negation INSIDE the quote: a stated limit, or a negative statement ------- */
@@ -273,7 +407,8 @@ export function analyze(input: AnalyzeInput): Analysis {
     if (!neg.length) continue;
     const wordsBefore = wordsOf(c.slice(it.start, neg[0].start)).length;
     const listLike = it.decision === 'none' || it.decision === 'what' || it.decision === 'pages' || it.decision === 'features';
-    if (listLike && wordsBefore <= 2) {
+    // (In Hinglish the "no" comes last, so the thing ruled out stands before it: "online payment nahi chahiye".)
+    if (listLike && (wordsBefore <= 2 || (hinglishOn() && wordsBefore <= 6 && LIMIT_TAIL_HI.test(c.slice(it.start, it.end))))) {
       // "Do not add a blog" is a limit the client set, not a feature to build.
       it.limit = true;
       it.decision = 'none';
@@ -296,7 +431,7 @@ export function analyze(input: AnalyzeInput): Analysis {
       const raw = c.slice(cl.start, cl.end);
       const body = stripJoiner(raw);
       // "but we don't want it now" points back at something else; it is not a limit on its own.
-      if (!(LIMIT_CLAUSE.test(body) || LIMIT_TAIL.test(body)) || pointsBack(c, cl)) continue;
+      if (!isLimit(body) || pointsBack(c, cl)) continue;
       const end = cl.start + raw.replace(/[\s.!?;:,]+$/, '').length;
       const span = { start: cl.start + (raw.length - body.length), end };
       if (items.some((x) => x.limit && overlaps(x, span))) continue;
@@ -312,7 +447,8 @@ export function analyze(input: AnalyzeInput): Analysis {
   let wording: Item[] = [];
   for (const hit of vague) {
     const hosts = items.filter((it) => contains(it, hit));
-    const home = HOME[hit.kind];
+    // "all the features" belongs to Features. On a list without that decision it is flagged on its own.
+    const home = HOME[hit.kind] && list.includes(HOME[hit.kind] as DecisionId) ? HOME[hit.kind] : undefined;
     const reason: Reason = {
       check: 3,
       kind: 'vague',
@@ -387,59 +523,72 @@ export function analyze(input: AnalyzeInput): Analysis {
   items = items.filter((it) => !removed.has(it.id));
   wording = wording.filter((w) => !removed.has(w.id));
 
-  /* ---- check 5 groundwork: more than one answer anywhere in the message ----------- */
-  const pageItems = items.filter((it) => it.decision === 'pages');
-  const pageCounts = [
-    ...lex.findPageCounts(c, whole),
-    ...pageItems.flatMap((it) => lex.findSmallNumbers(c, it)),
-  ];
-  // Every date and every amount in the message counts as a competing answer, unless the nearest
-  // cue word before it says it is about something else ("webinar on 20 December", "an advance of
-  // Rs 5,000"). No cue at all means it counts: when in doubt, the cautious reading wins.
+  /* ---- check 5 groundwork: more than one answer anywhere in ONE message -------------
+   * Two answers in two messages are a matter for the conversation rules further down. */
   const lastMatch = (re: RegExp, t: string): number => {
     let at = -1;
     for (const m of t.matchAll(new RegExp(re.source, 'giu'))) at = m.index ?? at;
     return at;
   };
-  const competing = <T extends Span>(mine: RegExp, other: RegExp, find: (span: Span) => T[]): T[] =>
-    clauses.flat().flatMap((cl) =>
-      find(cl).filter((hit) => {
-        const before = c.slice(cl.start, hit.start);
-        const elsewhere = lastMatch(other, before);
-        return elsewhere < 0 || lastMatch(mine, before) > elsewhere;
-      }),
-    );
-  const amountHits = [
-    ...competing(BUDGET_CUE, OTHER_MONEY_CUE, (cl) => lex.findAmounts(c, cl)),
-    ...items.filter((it) => it.decision === 'budget').flatMap((it) => lex.findAmounts(c, it, true)),
-  ];
-  const dateHits = [
-    ...competing(DEADLINE_CUE, EVENT_CUE, (cl) => lex.findAbsoluteDates(c, cl)),
-    ...items.filter((it) => it.decision === 'deadline').flatMap((it) => lex.findAbsoluteDates(c, it)),
-  ];
   const distinct = <T extends { word: string }>(hits: T[], key: (h: T) => string): string[] => {
     const byKey = new Map<string, string>();
     for (const h of hits) if (!byKey.has(key(h))) byKey.set(key(h), h.word.trim().replace(/[.,]+$/, ''));
     return [...byKey.values()];
   };
-  const revisionRounds = items
-    .filter((it) => it.decision === 'revisions')
-    .flatMap((it) => [
-      ...lex.findSmallNumbers(c, it).map((h) => ({ word: h.word, key: String(h.value) })),
-      ...(/unlimited|any number of|as many/i.test(it.quote) ? [{ word: 'unlimited', key: 'unlimited' }] : []),
-    ]);
-  const conflicts: Partial<Record<DecisionId, string[]>> = {
-    pages: distinct(pageCounts, (h) => String(h.value)),
-    budget: distinct(amountHits, (h) => String(Math.round(h.value))),
-    deadline: distinct(dateHits, (h) => h.key),
-    revisions: distinct(revisionRounds, (h) => h.key),
+  const answersIn = (part: Turn): Partial<Record<DecisionId, string[]>> => {
+    const mine = items.filter((it) => it.turn === part.index);
+    const myClauses = clauses.flat().filter((cl) => cl.start >= part.start && cl.end <= part.end);
+    const pageItems = mine.filter((it) => it.decision === 'pages');
+    const pageCounts = [
+      ...lex.findPageCounts(c, part),
+      ...pageItems.flatMap((it) => lex.findSmallNumbers(c, it)),
+    ];
+    // Every date and every amount in the message counts as a competing answer, unless the nearest
+    // cue word before it says it is about something else ("webinar on 20 December", "an advance of
+    // Rs 5,000"). No cue at all means it counts: when in doubt, the cautious reading wins.
+    const competing = <T extends Span>(own: RegExp, other: RegExp, find: (span: Span) => T[]): T[] =>
+      myClauses.flatMap((cl) =>
+        find(cl).filter((hit) => {
+          const before = c.slice(cl.start, hit.start);
+          const elsewhere = lastMatch(other, before);
+          return elsewhere < 0 || lastMatch(own, before) > elsewhere;
+        }),
+      );
+    const amountHits = [
+      ...competing(BUDGET_CUE, OTHER_MONEY_CUE, (cl) => lex.findAmounts(c, cl)),
+      ...mine.filter((it) => it.decision === 'budget').flatMap((it) => lex.findAmounts(c, it, true)),
+    ];
+    const dateHits = [
+      ...competing(DEADLINE_CUE, EVENT_CUE, (cl) => lex.findAbsoluteDates(c, cl)),
+      ...mine.filter((it) => it.decision === 'deadline').flatMap((it) => lex.findAbsoluteDates(c, it)),
+    ];
+    const revisionRounds = mine
+      .filter((it) => it.decision === 'revisions')
+      .flatMap((it) => [
+        ...lex.findSmallNumbers(c, it).map((h) => ({ word: h.word, key: String(h.value) })),
+        ...(/unlimited|any number of|as many/i.test(it.quote) ? [{ word: 'unlimited', key: 'unlimited' }] : []),
+      ]);
+    // "3 concepts" in one place and "5 options" in another are two answers.
+    // ("2-3 options" in one quote is a range: check 3 already says so, and it is not counted here.)
+    const conceptCounts = mine
+      .filter((it) => it.decision === 'concepts' && lex.findRanges(c, it).length === 0)
+      .flatMap((it) => lex.findSmallNumbers(c, it).slice(0, 1).map((h) => ({ word: h.word, key: String(h.value) })));
+    const found: Partial<Record<DecisionId, string[]>> = {
+      pages: distinct(pageCounts, (h) => String(h.value)),
+      budget: distinct(amountHits, (h) => String(Math.round(h.value))),
+      deadline: distinct(dateHits, (h) => h.key),
+      revisions: distinct(revisionRounds, (h) => h.key),
+      concepts: distinct(conceptCounts, (h) => h.key),
+    };
+    // "A 5 page website. Home, About, Menu, Gallery, Contact and Blog." names six pages, not five.
+    // More names than the stated count is a contradiction. Fewer may just be a partial list.
+    if (found.pages?.length === 1 && pageCounts.length) {
+      const named = lex.longestNameList(own.slice(part.start, part.end));
+      if (named >= 3 && named > pageCounts[0].value) found.pages.push(`${named} page names`);
+    }
+    return found;
   };
-  // "A 5 page website. Home, About, Menu, Gallery, Contact and Blog." names six pages, not five.
-  // More names than the stated count is a contradiction. Fewer may just be a partial list.
-  if (conflicts.pages?.length === 1 && pageCounts.length) {
-    const named = lex.longestNameList(text);
-    if (named >= 3 && named > pageCounts[0].value) conflicts.pages.push(`${named} page names`);
-  }
+  const conflictsByTurn = turns.map(answersIn);
 
   // Who provides the text, and who provides the images: the same part promised by both sides is a conflict.
   const contentClash = new Map<string, string>();
@@ -482,8 +631,9 @@ export function analyze(input: AnalyzeInput): Analysis {
     // Later clauses, and a short next sentence, that point back at this one.
     const back: Span[] = [];
     for (const cl of clauses[sj] ?? []) if (cl.start >= scope.end && hangsOnEarlier(c, cl)) back.push(cl);
+    // (Only inside one message: the first words of a reply do not point back at the end of the message before it.)
     const next = sentences[sj + 1];
-    if (next && wordsOf(c.slice(next.start, next.end)).length <= 10 && pointsBack(c, next)) back.push(next);
+    if (next && turnAt(next.start) === it.turn && wordsOf(c.slice(next.start, next.end)).length <= 10 && pointsBack(c, next)) back.push(next);
 
     // Check 2: a negation in the same clause but outside the quoted words.
     // ("not" inside a hedge or cost phrase, as in "if it is not too costly", is that phrase's business.)
@@ -491,8 +641,16 @@ export function analyze(input: AnalyzeInput): Analysis {
       lex.findHedges(c, cl).some((h) => contains(h, n)) || vague.some((v) => contains(v, n));
     if (!it.limit) {
       for (const cl of own) {
+        const commaParts = hinglishOn() ? splitSegments(c, cl) : [];
         for (const n of lex.findNegations(c, cl)) {
           if (contains(it, n) || insidePhrase(n, cl)) continue;
+          // A Hindi "nahi" rules out what stands before it, back to the start of the clause. It does not reach
+          // past the next comma: in "itna nahi, 20k tak hai" the 20k is not what is being refused.
+          if (commaParts.length > 1 && lex.comesAfter(n.word)) {
+            const at = commaParts.findIndex((part) => n.start >= part.start && n.start < part.end);
+            const first = commaParts.findIndex((part) => overlaps(part, it));
+            if (at >= 0 && first > at) continue;
+          }
           add({
             check: 2,
             kind: 'negation',
@@ -543,7 +701,7 @@ export function analyze(input: AnalyzeInput): Analysis {
     for (const b of back) for (const h of lex.findHedges(c, b)) add(hedgeReason(h));
 
     // Check 3: a list that ends in "etc" is not a full list.
-    const listDecision = it.decision === 'pages' || it.decision === 'features';
+    const listDecision = it.decision === 'pages' || it.decision === 'features' || it.decision === 'formats' || it.decision === 'usage';
     for (const o of lex.findOpenList(c, listDecision ? scope : { start: it.start, end: Math.min(scope.end, it.end + 12) })) {
       add({ check: 3, kind: 'open-list', word: o.word, text: `The list is left open ("${o.word}"), so it is not complete.` });
     }
@@ -573,7 +731,7 @@ export function analyze(input: AnalyzeInput): Analysis {
     }
 
     // Check 5 (single answer wanted): a range is two answers.
-    if (it.decision === 'pages' || it.decision === 'budget') {
+    if (it.decision === 'pages' || it.decision === 'budget' || it.decision === 'concepts') {
       const ranges = lex.findRanges(c, wide).map((r) => r.word.trim());
       if (!ranges.length && wide !== it) ranges.push(c.slice(wide.start, wide.end).trim());
       for (const word of ranges) add({ check: 5, kind: 'range', word, text: `A range ("${word}"), not one figure.` });
@@ -620,8 +778,8 @@ export function analyze(input: AnalyzeInput): Analysis {
       }
     }
 
-    // Check 5: "a website or an app" is two answers to what is being made.
-    if (it.decision === 'what') {
+    // Check 5: "a website or an app" is two answers to what is being made. So is "Android or iPhone".
+    if (it.decision === 'what' || it.decision === 'platforms') {
       const alt = /(?<![\p{L}\p{N}])or(?![\p{L}\p{N}])/iu.exec(c.slice(it.start, it.end));
       if (alt) {
         add({ check: 5, kind: 'conflict', word: `"${clip(it.quote, 60)}"`, text: `Two alternatives ("${clip(it.quote, 60)}"). The client has not chosen yet.` });
@@ -629,15 +787,23 @@ export function analyze(input: AnalyzeInput): Analysis {
     }
 
     // Check 5: two different answers to a decision that can only have one.
-    const answers = it.decision !== 'none' ? conflicts[it.decision] : undefined;
+    const answers = it.decision !== 'none' ? conflictsByTurn[it.turn]?.[it.decision] : undefined;
     if (answers && answers.length >= 2) {
       const what =
-        it.decision === 'pages' ? 'page counts' : it.decision === 'budget' ? 'amounts' : it.decision === 'revisions' ? 'numbers of revision rounds' : 'dates';
+        it.decision === 'pages'
+          ? 'page counts'
+          : it.decision === 'budget'
+            ? 'amounts'
+            : it.decision === 'revisions'
+              ? 'numbers of revision rounds'
+              : it.decision === 'concepts'
+                ? 'numbers of concepts'
+                : 'dates';
       add({
         check: 5,
         kind: 'conflict',
         word: quoted(answers.slice(0, 4)),
-        text: `The message gives different ${what}: ${quoted(answers.slice(0, 4))}. Only the client can say which one counts.`,
+        text: `${turns.length > 1 ? cap(turns[it.turn].name) : 'The message'} gives different ${what}: ${quoted(answers.slice(0, 4))}. Only the client can say which one counts.`,
       });
     }
 
@@ -652,8 +818,8 @@ export function analyze(input: AnalyzeInput): Analysis {
     }
 
     // Guards. A link the user made by hand is the user's own reading of the message, so the language guard does not hold it back.
-    if (!english.ok && it.origin !== 'user') {
-      add({ check: 0, kind: 'language', word: '', text: 'The message is not mostly English, so nothing is confirmed automatically.' });
+    if (!guards[it.part].ok && it.origin !== 'user') {
+      add({ check: 0, kind: 'language', word: '', text: 'The word rules cannot read this message, so nothing is confirmed automatically.' });
     }
     if (injection.some((s) => overlaps(s, it))) {
       add({ check: 0, kind: 'injection', word: '', text: 'This sentence reads like an order to an AI tool. It is treated as text, not as a decision.' });
@@ -665,16 +831,124 @@ export function analyze(input: AnalyzeInput): Analysis {
     it.reasons = reasonsFor(it);
     it.label = it.reasons.length ? 'unclear' : 'confirmed';
   }
+  // Two answers, and the user picked the other one: this one is kept on show and takes no further part.
+  const aside = new Set(input.setAside ?? []);
+  for (const it of items) {
+    if (!aside.has(it.id)) continue;
+    it.setAside = true;
+    it.answered = true;
+  }
   // "a blog" inside the client's own limit "Do not add a blog" is settled: it is out.
   // There is nothing to ask, so it does not block and gets no question.
   const limits = items.filter((x) => x.limit && x.label === 'confirmed');
   for (const it of items) {
-    if (it.limit || it.decision === 'none' || it.label !== 'unclear') continue;
+    if (it.limit || it.decision === 'none' || it.label !== 'unclear' || it.setAside) continue;
     if (!it.reasons.every((r) => r.kind === 'negation')) continue;
     const by = limits.find((l) => contains(l, it));
     if (by) {
       it.ruledOut = true;
       it.reasons = [{ check: 2, kind: 'negation', word: by.quote, text: `The client ruled this out: "${clip(by.quote, 90)}". It is left out.` }];
+    }
+  }
+  /* ---- a conversation: what a later message does to an earlier one ----------------
+   *   1. A later clear answer settles an earlier unclear one. The old words stay on show.
+   *   2. Two clear answers that differ are two answers: both are held at Unclear (check 5).
+   *   3. A reply that is itself vague settles nothing: its own checks have already said so.
+   * Nothing here confirms anything. A label only ever moves to Unclear; an item is only ever marked "answered".
+   */
+  if (turns.length > 1) {
+    const twoAnswers = (a: Item, b: Item) => {
+      const [early, late] = a.turn <= b.turn ? [a, b] : [b, a];
+      const reason: Reason = {
+        check: 5,
+        kind: 'conflict',
+        word: `"${clip(early.quote, 60)}" and "${clip(late.quote, 60)}"`,
+        text: `${cap(turns[early.turn].name)} says "${clip(early.quote, 80)}". ${cap(turns[late.turn].name)} says "${clip(late.quote, 80)}". Only the client can say which one counts.`,
+        ask: `Your ${turns[early.turn].name.replace(/^the /, '')} says "${clip(early.quote, 80)}" and your ${turns[late.turn].name.replace(/^the /, '')} says "${clip(late.quote, 80)}". Which one should I go with?`,
+      };
+      for (const it of [a, b]) {
+        if (!it.reasons.some((r) => r.kind === 'conflict' && r.ask === reason.ask)) it.reasons.push(reason);
+        // A limit keeps its own label (it is what the client wrote); the thing it clashes with is held.
+        if (!it.limit) it.label = 'unclear';
+      }
+    };
+    const covers = (limit: Item, it: Item): boolean => {
+      const words = contentWords(it.quote);
+      const inLimit = new Set(contentWords(limit.quote));
+      return words.length > 0 && words.every((w) => inLimit.has(w));
+    };
+    const valuesOf = (id: DecisionId, list2: Item[]): Set<string> => {
+      const out = new Set<string>();
+      for (const it of list2) {
+        if (id === 'pages') [...lex.findPageCounts(c, it), ...lex.findSmallNumbers(c, it)].forEach((h) => out.add(String(h.value)));
+        else if (id === 'budget') lex.findAmounts(c, it, true).forEach((h) => out.add(String(Math.round(h.value))));
+        else if (id === 'deadline') lex.findAbsoluteDates(c, it).forEach((h) => out.add(h.key));
+        else if (id === 'revisions' || id === 'concepts') {
+          lex.findSmallNumbers(c, it).forEach((h) => out.add(String(h.value)));
+          if (/unlimited|any number of|as many/i.test(it.quote)) out.add('unlimited');
+        }
+      }
+      return out;
+    };
+    const differ = (a: Set<string>, b: Set<string>): boolean => a.size > 0 && b.size > 0 && ![...a].every((v) => b.has(v));
+
+    // One message rules a thing out and another asks for it (or the other way round).
+    const stated = items.filter((x) => x.limit && x.label === 'confirmed' && !x.setAside);
+    for (const it of items) {
+      if (it.limit || it.decision === 'none' || it.ruledOut || it.setAside) continue;
+      const by = stated.find((l) => l.turn !== it.turn && covers(l, it));
+      if (!by) continue;
+      if (it.label === 'confirmed' && !it.suggestion) twoAnswers(it, by);
+      else if (by.turn > it.turn && it.label === 'unclear') {
+        // "a blog, maybe" in the first message, "no blog" in the reply: the reply settled it. It is out.
+        it.ruledOut = true;
+        it.reasons = [{ check: 2, kind: 'negation', word: by.quote, text: `${cap(turns[by.turn].name)} rules this out: "${clip(by.quote, 90)}". It is left out.` }];
+      }
+    }
+
+    // Ruled out in an earlier message, clearly asked for in a later one, and the limit itself is gone
+    // (the user picked the later answer): the old line stays on show as history, marked as overtaken.
+    for (const it of items) {
+      if (!it.ruledOut || it.limit || it.decision === 'none') continue;
+      const words = contentWords(it.quote);
+      const later = items.some(
+        (n) => n.turn > it.turn && n.decision === it.decision && n.label === 'confirmed' && !n.suggestion && !n.ruledOut && contentWords(n.quote).some((w) => words.includes(w)),
+      );
+      if (later) it.answered = true;
+    }
+
+    // Decision by decision, in the order the messages came.
+    for (const id of list) {
+      const mine = items.filter((i) => i.decision === id && !i.ruledOut && !i.setAside);
+      let clearSoFar: Item[] = [];
+      for (const part of turns) {
+        const here = mine.filter((i) => i.turn === part.index);
+        if (!here.length) continue;
+        const clear = here.filter((i) => i.label === 'confirmed' && !i.suggestion);
+        const open = here.filter((i) => i.label === 'unclear' && !(i.vagueOnly && clear.length > 0));
+        const settledElsewhere = (old: Item) => old.turn >= part.index || old.label !== 'unclear' || old.answered || old.reasons.some((r) => r.kind === 'conflict' && r.ask);
+        if (part.index > 0 && clear.length > 0 && LISTS_OF_THINGS.has(id)) {
+          // A list is settled thing by thing: "yes, take online orders" answers "online orders if possible",
+          // whatever else this message says about other things on the list.
+          for (const old of mine) {
+            if (settledElsewhere(old)) continue;
+            const words = contentWords(old.quote);
+            if (clear.some((n) => contentWords(n.quote).some((w) => words.includes(w)))) old.answered = true;
+          }
+        } else if (part.index > 0 && clear.length > 0 && open.length === 0) {
+          const before = valuesOf(id, clearSoFar);
+          const now = valuesOf(id, clear);
+          if (differ(before, now)) {
+            const early = clearSoFar.find((i) => valuesOf(id, [i]).size > 0) ?? clearSoFar[0];
+            const late = clear.find((i) => valuesOf(id, [i]).size > 0) ?? clear[0];
+            twoAnswers(early, late);
+          } else {
+            // One answer is wanted, and this message gives it clearly: what an earlier message left open is settled.
+            for (const old of mine) if (!settledElsewhere(old)) old.answered = true;
+          }
+        }
+        clearSoFar = [...clearSoFar, ...clear.filter((i) => i.label === 'confirmed')];
+      }
     }
   }
   items.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -684,8 +958,8 @@ export function analyze(input: AnalyzeInput): Analysis {
   const decisions: DecisionState[] = list.map((id, index) => {
     const its = items.filter((i) => i.decision === id);
     // A keyword match the AI never checked cannot confirm anything.
-    const confirmed = its.filter((i) => i.label === 'confirmed' && !i.suggestion);
-    const blocking = its.filter((i) => i.label === 'unclear' && !i.ruledOut && !(i.vagueOnly && confirmed.length > 0));
+    const confirmed = its.filter((i) => i.label === 'confirmed' && !i.suggestion && !i.setAside);
+    const blocking = its.filter((i) => i.label === 'unclear' && !i.ruledOut && !i.answered && !(i.vagueOnly && confirmed.length > 0));
     let status: Status;
     let note = '';
     if (blocking.length > 0) status = 'unclear';
@@ -729,12 +1003,12 @@ export function analyze(input: AnalyzeInput): Analysis {
     return {
       id,
       number: index + 1,
-      tier: kind === 'general' ? (id === 'budget' ? 'start' : 'price') : DECISIONS[id].tier,
+      tier: tierFor(id, kind),
       status,
       items: its,
       added: added.filter((a) => a.decision === id),
       note,
-      conflict: its.flatMap((i) => i.reasons).find((r) => r.kind === 'conflict')?.text ?? '',
+      conflict: its.filter((i) => !i.answered).flatMap((i) => i.reasons).find((r) => r.kind === 'conflict')?.text ?? '',
     };
   });
 
@@ -777,15 +1051,21 @@ export function analyze(input: AnalyzeInput): Analysis {
 
   const pointed = items.filter((i) => i.origin !== 'user' && !derived.includes(i));
   const summary: Summary = {
-    pointed: pointers.length,
-    found: pointers.length - blocked.length - duplicates,
+    pointed: pointerCount,
+    found: pointerCount - blocked.length - duplicates,
     blocked: blocked.length,
     duplicates,
-    unclearByRules: pointed.filter((i) => i.label === 'unclear').length,
+    unclearByRules: pointed.filter((i) => i.label === 'unclear' && !i.answered).length,
     addedByRules: derived.filter((d) => items.includes(d)).length + wording.length,
     userLinked,
   };
-  const who = mode === 'ai' ? 'AI pointed at' : mode === 'sample' ? 'Saved pointers:' : 'AI step did not run · keyword rules pointed at';
+  const WHO: Record<Mode, string> = { ai: 'AI pointed at', sample: 'Saved pointers:', rules: 'AI step did not run · keyword rules pointed at' };
+  const modes = [...new Set(parts.map((p) => p.mode))];
+  // A conversation can mix them: say who read which message.
+  const who =
+    modes.length === 1
+      ? WHO[modes[0]]
+      : `${parts.map((p) => `${cap(p.name)}: ${p.mode === 'ai' ? 'the AI' : p.mode === 'sample' ? 'saved pointers' : 'keyword rules'}`).join(', ')} ·`;
   const summaryLine =
     `${who} ${summary.pointed} phrase${summary.pointed === 1 ? '' : 's'} · ${summary.found} found · ${summary.blocked} blocked · ` +
     `${summary.unclearByRules} made Unclear by word rules` +
@@ -796,10 +1076,14 @@ export function analyze(input: AnalyzeInput): Analysis {
 
   return {
     text,
+    parts,
+    turns,
+    outside,
+    hinglish: english.hinglish ? english.words : [],
     masked,
     kind,
     mode,
-    english,
+    english: { ok: english.ok, why: english.why },
     injection,
     sentences,
     items,

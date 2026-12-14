@@ -3,8 +3,8 @@
  * and the message to the client. All three are built from labels and quotes;
  * no sentence about the project is written by a model.
  */
-import type { Analysis, DecisionState, Item, Question } from './types';
-import { DECISIONS, HEADINGS, HEADING_NAMES, decisionName } from './catalog';
+import type { Analysis, ChecklistKind, DecisionState, Item, Question } from './types';
+import { HEADINGS, HEADING_NAMES, decisionName, infoFor } from './catalog';
 import { clip } from './text';
 
 /** The fixed last line of every brief. */
@@ -18,6 +18,8 @@ const STATUS_WORD: Record<DecisionState['status'], string> = {
 };
 
 export function sourceTag(item: Item): string {
+  if (item.setAside) return 'Set aside by you (you picked the other answer)';
+  if (item.answered) return item.ruledOut ? 'Ruled out earlier, asked for since' : 'Earlier wording, answered since';
   if (item.ruledOut) return 'Ruled out by the client';
   if (item.suggestion && item.label === 'confirmed') return 'Keyword match, not checked';
   return item.label === 'confirmed' ? 'Client said' : 'To be confirmed';
@@ -33,13 +35,16 @@ const reasonLine = (item: Item, skipConflict = false): string => {
 function decisionBlock(a: Analysis, d: DecisionState): string[] {
   const lines = [`${d.number}. ${decisionName(d.id, a.kind)}: ${STATUS_WORD[d.status]}`];
   if (d.conflict) lines.push(`   ! ${d.conflict}`);
+  const talk = a.parts.length > 1;
   for (const item of d.items) {
-    lines.push(`   - ${sourceTag(item)}: "${clip(item.quote, 160)}"`);
-    const why = reasonLine(item, true);
+    // In a conversation every quote says which message it is from.
+    lines.push(`   - ${sourceTag(item)}${talk ? ` (${a.parts[item.part].name})` : ''}: "${clip(item.quote, 160)}"`);
+    // What a later message answered needs no reason any more: the answer is the next line.
+    const why = item.answered ? '' : reasonLine(item, true);
     if (why) lines.push(why);
   }
   if (d.note) lines.push(`   - ${d.note}`);
-  if (d.status === 'missing') lines.push('   - Not mentioned in the message.');
+  if (d.status === 'missing') lines.push(talk ? '   - Not mentioned in any message.' : '   - Not mentioned in the message.');
   if (d.status === 'not-checked' && !d.items.length) lines.push('   - Not checked: the AI step did not run.');
   for (const add of d.added) lines.push(`   - You added (not confirmed): ${add.text}`);
   return lines;
@@ -64,8 +69,8 @@ export function briefText(a: Analysis): string {
       if (!group.length) continue;
       out.push(`${HEADING_NAMES[h]}:`);
       for (const item of group) {
-        out.push(`   - ${item.limit && item.label === 'confirmed' ? 'Client said (a limit)' : sourceTag(item)}: "${clip(item.quote, 160)}"`);
-        const why = reasonLine(item);
+        out.push(`   - ${item.limit && item.label === 'confirmed' && !item.setAside ? 'Client said (a limit)' : sourceTag(item)}: "${clip(item.quote, 160)}"`);
+        const why = item.setAside ? '' : reasonLine(item);
         if (why) out.push(why);
       }
     }
@@ -75,8 +80,11 @@ export function briefText(a: Analysis): string {
     }
   }
 
-  out.push('', 'ORIGINAL REQUEST (unchanged)');
-  out.push(`"${a.text.trim().length > 1500 ? a.text.trim().slice(0, 1500) + '…' : a.text.trim()}"`);
+  const whole = (t: string) => `"${t.trim().length > 1500 ? t.trim().slice(0, 1500) + '…' : t.trim()}"`;
+  for (const part of a.parts) {
+    out.push('', part.index === 0 ? 'ORIGINAL REQUEST (unchanged)' : `${a.parts.length > 2 ? `CLIENT'S REPLY ${part.index}` : "CLIENT'S REPLY"} (unchanged)`);
+    out.push(whole(a.text.slice(part.start, part.end)));
+  }
   out.push('', FOOTER);
   return out.join('\n');
 }
@@ -104,16 +112,19 @@ export function withoutRepeats(items: Item[], same: (a: Item, b: Item) => boolea
 }
 
 /** What will be handed over, in the client's own words, each line with its source. */
+/** The decisions whose answers are things to hand over. Their quotes make up the deliverables checklist. */
+const DELIVERED = new Set<string>(['what', 'pages', 'features', 'platforms', 'accounts', 'usage', 'concepts', 'formats', 'nametext']);
+
 export function checklistRows(a: Analysis): ChecklistRow[] {
   const rows: ChecklistRow[] = [];
   const tagOf = (item: Item): ChecklistRow['tag'] => (item.label === 'confirmed' && !item.suggestion ? 'Client said' : 'To be confirmed');
   const listed = a.decisions
-    .filter((d) => d.id === 'what' || d.id === 'pages' || d.id === 'features')
-    .flatMap((d) => d.items.filter((item) => !item.vagueOnly && !item.ruledOut));
+    .filter((d) => DELIVERED.has(d.id))
+    .flatMap((d) => d.items.filter((item) => !item.vagueOnly && !item.ruledOut && !item.answered));
   // A quote shown under two decisions ("5 page website" and "5 page") is one line to deliver, as long as both carry the same source tag.
   const kept = new Set(withoutRepeats(listed, (x, y) => tagOf(x) === tagOf(y)));
   for (const d of a.decisions) {
-    if (d.id !== 'what' && d.id !== 'pages' && d.id !== 'features') continue;
+    if (!DELIVERED.has(d.id)) continue;
     for (const item of d.items) {
       if (!kept.has(item)) continue;
       rows.push({
@@ -126,7 +137,8 @@ export function checklistRows(a: Analysis): ChecklistRow[] {
     for (const add of d.added) rows.push({ id: add.id, text: add.text, tag: 'You added (not confirmed)', group: 'deliver' });
   }
   for (const item of a.items) {
-    if (item.decision === 'none' && item.limit) {
+    // A limit the user set aside is not a limit any more: it stays in the brief as history, not in the checklist.
+    if (item.decision === 'none' && item.limit && !item.setAside) {
       rows.push({
         id: item.id,
         text: clip(item.quote, 140),
@@ -155,8 +167,10 @@ export function checklistText(a: Analysis): string {
 
 /** The read-back: the client's own words, so they can see what was understood. */
 export function readBack(a: Analysis): string[] {
-  const confirmed = withoutRepeats(a.items.filter((i) => i.label === 'confirmed' && !i.suggestion && !i.vagueOnly));
-  return confirmed.slice(0, 6).map((i) => `"${clip(i.quote, 110)}"`);
+  const confirmed = withoutRepeats(a.items.filter((i) => i.label === 'confirmed' && !i.suggestion && !i.vagueOnly && !i.setAside));
+  // After a reply, the newest answers are what the client most needs to see read back.
+  const newestFirst = a.parts.length > 1 ? [...confirmed].sort((x, y) => y.part - x.part || x.start - y.start) : confirmed;
+  return newestFirst.slice(0, 6).map((i) => `"${clip(i.quote, 110)}"`);
 }
 
 export interface MessageOptions {
@@ -173,10 +187,17 @@ export function messageText(a: Analysis, opts: MessageOptions): string {
   const bullet = wa ? '•' : '-';
   const understood = readBack(a);
   const lines: string[] = [];
-  if (!wa) lines.push('Subject: A few questions before I send you a price', '');
-  lines.push(wa ? 'Hi! Thanks for your message.' : 'Hi,', '');
-  if (!wa) lines.push('Thank you for your message.');
-  lines.push('Before I send a price, I want to be sure I have understood it correctly.', '');
+  const replied = a.parts.length > 1;
+  const few = opts.questions.length === 1 ? 'One more question' : 'A few more questions';
+  if (!wa) lines.push(`Subject: ${replied ? few : 'A few questions'} before I send you a price`, '');
+  lines.push(wa ? `Hi! Thanks for your ${replied ? 'reply' : 'message'}.` : 'Hi,', '');
+  if (!wa) lines.push(`Thank you for your ${replied ? 'reply' : 'message'}.`);
+  lines.push(
+    replied && opts.questions.length
+      ? `That settles most of it. ${opts.questions.length === 1 ? 'One thing is' : 'A few things are'} still open before I send a price.`
+      : 'Before I send a price, I want to be sure I have understood it correctly.',
+    '',
+  );
   if (understood.length) {
     lines.push(bold('What I have understood so far, in your words:'));
     for (const u of understood) lines.push(`${bullet} ${u}`);
@@ -200,4 +221,4 @@ export function messageText(a: Analysis, opts: MessageOptions): string {
 }
 
 /** A one-line reason a decision blocks a price. */
-export const whyItMatters = (d: DecisionState): string => DECISIONS[d.id].why;
+export const whyItMatters = (d: DecisionState, kind: ChecklistKind): string => infoFor(d.id, kind).why;

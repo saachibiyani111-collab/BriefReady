@@ -5,7 +5,7 @@
  * A hint names the FORM of the answer (a date, a list). It never suggests an answer.
  */
 import type { ChecklistKind, DecisionId, DecisionState, Item, Question, Reason, ReasonKind } from './types';
-import { DECISIONS, askFor } from './catalog';
+import { askFor, infoFor } from './catalog';
 import { clip } from './text';
 
 /** Which reason decides the wording of the question when an item has several. */
@@ -18,11 +18,12 @@ const mainReason = (item: Item): Reason | undefined =>
   [...item.reasons].sort((a, b) => PRIORITY.indexOf(a.kind) - PRIORITY.indexOf(b.kind))[0];
 
 function forUnclearItem(item: Item, id: DecisionId, kind: ChecklistKind): { text: string; hint: string } {
-  const info = DECISIONS[id];
+  const info = infoFor(id, kind);
   const base = askFor(id, kind);
   const said = `"${clip(item.quote, 100)}"`;
   const r = mainReason(item);
-  const listed = id === 'features';
+  // A list (features, platforms, file formats, places of use) is asked about item by item.
+  const listed = id === 'features' || id === 'platforms' || id === 'formats' || id === 'usage';
   switch (r?.kind) {
     case 'range':
       return { text: `You said ${said}. Which single figure should I plan for?`, hint: 'one number' };
@@ -59,7 +60,7 @@ export function buildQuestions(decisions: DecisionState[], wording: Item[], kind
   const assumed: Question[] = [];
 
   for (const d of decisions) {
-    const info = DECISIONS[d.id];
+    const info = infoFor(d.id, kind);
     const isBlocker = d.tier === 'price';
     const bucket = isBlocker ? blockers : later;
     const push = (id: string, text: string, hint: string, qKind: Question['kind']) =>
@@ -69,23 +70,27 @@ export function buildQuestions(decisions: DecisionState[], wording: Item[], kind
       push(`${d.id}:missing`, askFor(d.id, kind), info.hint, 'missing');
     } else if (d.status === 'unclear') {
       const confirmed = d.items.filter((i) => i.label === 'confirmed' && !i.suggestion);
-      const open = d.items.filter((i) => i.label === 'unclear' && !i.ruledOut && !(i.vagueOnly && confirmed.length > 0));
+      // An item a later message has answered needs no question any more.
+      const open = d.items.filter((i) => i.label === 'unclear' && !i.ruledOut && !i.answered && !(i.vagueOnly && confirmed.length > 0));
       const conflict = open.map((i) => i.reasons.find((r) => r.kind === 'conflict')).find(Boolean);
-      if (conflict && d.id === 'what') {
-        push(`${d.id}:conflict`, `You mentioned ${conflict.word}. Which one do you want made?`, 'one of them', 'unclear');
+      if (conflict?.ask) {
+        // Two answers in two messages: the question quotes both.
+        push(`${d.id}:conflict`, conflict.ask, 'one of them', 'unclear');
+      } else if (conflict && (d.id === 'what' || d.id === 'platforms')) {
+        push(`${d.id}:conflict`, `You mentioned ${conflict.word}. ${d.id === 'what' ? 'Which one do you want made?' : 'Which should I build for: one of them, or both?'}`, d.id === 'what' ? 'one of them' : 'one of them, or both', 'unclear');
       } else if (conflict && d.id === 'content') {
         push(`${d.id}:conflict`, 'Your message says both of us will provide the same thing. Who will provide the text, and who the photos and logo?', 'you or me, for each', 'unclear');
       } else if (conflict) {
         push(
           `${d.id}:conflict`,
           `Your message gives more than one answer here: ${conflict.word}. Which one should I plan for?`,
-          d.id === 'pages' || d.id === 'revisions' ? 'one number' : d.id === 'budget' ? 'one amount' : d.id === 'deadline' ? 'one date' : 'one of them',
+          d.id === 'pages' || d.id === 'revisions' || d.id === 'concepts' ? 'one number' : d.id === 'budget' ? 'one amount' : d.id === 'deadline' ? 'one date' : 'one of them',
           'unclear',
         );
       }
       // A list (features) gets one question per open item, at most three.
       // A decision with one answer (pages, deadline, budget...) gets one question.
-      const limit = conflict ? 1 : d.id === 'features' ? 3 : 1;
+      const limit = conflict ? 1 : d.id === 'features' ? 3 : d.id === 'platforms' || d.id === 'formats' || d.id === 'usage' ? 2 : 1;
       const seen = new Set<string>();
       let asked = conflict ? 1 : 0;
       for (const item of open) {

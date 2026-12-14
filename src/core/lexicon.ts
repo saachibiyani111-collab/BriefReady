@@ -6,6 +6,7 @@
  * a rule that fires can always be explained by naming the word that fired it.
  */
 import type { Span } from './types';
+import { hinglishOn } from './text';
 
 export interface WordHit extends Span {
   word: string;
@@ -40,7 +41,17 @@ const dropInside = (hits: WordHit[], covers: Span[]): WordHit[] =>
 const NEGATION =
   /(?<![\p{L}\p{N}'])(?:no(?!\s+(?:problem|problems|issue|issues|worries|doubt)\b)|not|never|without|except|excluding|exclude|avoid|skip|neither|nor|none|nothing|cannot|dont|doesnt|didnt|cant|wont|isnt|arent|shouldnt|wouldnt|couldnt|[a-z]+n't)(?![\p{L}\p{N}])/giu;
 
-export const findNegations = (c: string, span: Span): WordHit[] => scan(NEGATION, c, span);
+/**
+ * Hinglish negation. In Hindi the "no" comes AFTER the thing: "blog nahi chahiye", "payment mat rakho".
+ * ("nai" is left out on purpose: it is also "new", as in "nai website".)
+ */
+const NEGATION_HI = /(?<![\p{L}\p{N}'])(?:nahi|nahin|nhi|nahee|nahi|mat|bina)(?![\p{L}\p{N}])/giu;
+
+/** In Hindi these come AFTER what they rule out ("blog nahi chahiye"). "bina" (without) comes before it, like English. */
+export const comesAfter = (word: string): boolean => /^(?:nahi|nahin|nhi|nahee|mat)$/i.test(word.trim());
+
+export const findNegations = (c: string, span: Span): WordHit[] =>
+  hinglishOn() ? [...scan(NEGATION, c, span), ...scan(NEGATION_HI, c, span)].sort((a, b) => a.start - b.start) : scan(NEGATION, c, span);
 
 /* ------------------------------------------------------------------ check 3: hedges */
 
@@ -97,13 +108,44 @@ export interface HedgeHit extends WordHit {
   kind: 'hedge' | 'deferral' | 'condition';
 }
 
+/* Hinglish: the same three kinds, in Hindi words written in English letters. */
+const HEDGES_HI = phrases([
+  'shayad', 'shaayad', 'ho sakta hai', 'ho sakta he', 'ho sakti hai', 'ho sake to', 'ho sake toh', 'ho sake', 'ho paye to',
+  'lagta hai', 'lag raha hai', 'soch raha hu', 'soch raha hoon', 'soch raha hun', 'soch rahi hu', 'soch rahi hoon',
+  'soch rahi hun', 'soch rahe hain', 'soch rahe hai', 'sochte hain', 'sochenge', 'pata nahi', 'pata nhi', 'sure nahi',
+  'sure nhi', 'pakka nahi', 'pakka nhi', 'confirm nahi', 'confirm nhi', 'final nahi', 'final nhi', 'fix nahi', 'fix nhi',
+  'decide nahi', 'socha nahi', 'tay nahi', 'ya phir', 'ya fir', 'chalega', 'chal jayega', 'chal jaega',
+  'ho jaye to accha', 'ho jaye to acha', 'ho to accha', 'ho to acha', 'kuch aisa', 'aisa kuch', 'zaruri nahi', 'zaroori nahi',
+  'jaruri nahi',
+  // "not now", "later": said about the thing right beside it ("Android abhi, iPhone baad mein"), so they act like "maybe".
+  'baad mein', 'baad me', 'baad main', 'baad mei', 'bad me', 'bad mein', 'phir kabhi', 'fir kabhi', 'abhi nahi', 'abhi nhi',
+  'abhi ke liye', 'filhal', 'filhaal',
+  // "not needed for now": the "for now" keeps it open, the same as in English.
+  'nahi chahiye abhi', 'nahin chahiye abhi', 'nhi chahiye abhi', 'mat rakho abhi', 'mat karo abhi', 'abhi zarurat nahi', 'abhi zaroorat nahi',
+]);
+const DEFERRALS_HI = phrases([
+  'dekhte hain', 'dekhte hai', 'dekhenge', 'dekh lenge', 'dekh lete hain',
+  'baat karte hain', 'baat karenge', 'baat kar lenge', 'discuss karenge', 'discuss kar lenge', 'discuss karte hain',
+  'bata dunga', 'bata dungi', 'bata denge', 'batata hu', 'batata hoon', 'batata hun', 'batati hu', 'batati hoon',
+  'batati hun', 'batate hain', 'confirm karunga', 'confirm karungi', 'confirm kar dunga', 'confirm kar dungi',
+  'confirm karke batata', 'confirm karke batati', 'pooch kar batata', 'puch ke batata', 'puch kar batata',
+  'puchna padega', 'poochna padega', 'aap dekh lo', 'aap dekh lijiye', 'tum dekh lo', 'aap batao', 'aap bata do',
+  'aap hi batao', 'aap suggest karo', 'aap suggest kar do', 'suggest karo', 'suggest kar do', 'aap decide karo',
+  'aap decide kar lo', 'jo aapko theek lage', 'jo aapko thik lage', 'jo aapko sahi lage', 'jo theek lage', 'jo thik lage',
+  'jo sahi lage', 'jaisa aapko theek lage', 'jaisa theek lage', 'jaisa aap kaho', 'jaisa aap bolo', 'aapki marzi',
+  'kuch bhi chalega', 'koi bhi chalega', 'decide nahi kiya', 'socha nahi hai', 'tay nahi kiya',
+]);
+const CONDITION_HI =
+  /(?<![\p{L}\p{N}])(?:agar|budget\s+(?:me|mein|main)\s+(?:aaye|aya|ho|aa\s+jaye)\s+(?:to|toh)|possible\s+ho\s+(?:to|toh)|time\s+(?:ho|mile|mila)\s+(?:to|toh)|(?:zarurat|zaroorat|jarurat)\s+(?:ho|pade|padi)\s+(?:to|toh))(?![\p{L}\p{N}])/giu;
+
 export function findHedges(c: string, span: Span): HedgeHit[] {
-  const deferrals = scan(DEFERRALS, c, span).map((h) => ({ ...h, kind: 'deferral' as const }));
-  const hedges = [...scan(HEDGES, c, span), ...scan(HEDGE_MAY, c, span), ...scan(HEDGE_COULD, c, span)].map(
+  const hi = hinglishOn();
+  const deferrals = [...scan(DEFERRALS, c, span), ...(hi ? scan(DEFERRALS_HI, c, span) : [])].map((h) => ({ ...h, kind: 'deferral' as const }));
+  const hedges = [...scan(HEDGES, c, span), ...scan(HEDGE_MAY, c, span), ...scan(HEDGE_COULD, c, span), ...(hi ? scan(HEDGES_HI, c, span) : [])].map(
     (h) => ({ ...h, kind: 'hedge' as const }),
   );
   // "if possible" is already a hedge phrase: do not report its "if" a second time.
-  const conditions = dropInside(scan(CONDITION, c, span), [...hedges, ...deferrals]).map((h) => ({ ...h, kind: 'condition' as const }));
+  const conditions = dropInside([...scan(CONDITION, c, span), ...(hi ? scan(CONDITION_HI, c, span) : [])], [...hedges, ...deferrals]).map((h) => ({ ...h, kind: 'condition' as const }));
   return [...deferrals, ...hedges, ...conditions].sort((a, b) => a.start - b.start);
 }
 
@@ -122,7 +164,8 @@ const VAGUE: Record<Exclude<VagueKind, 'compare'>, RegExp> = {
     'eye-catching', 'catchy', 'premium', 'luxurious', 'luxury', 'fancy', 'trendy', 'fresh', 'minimal',
     'minimalist', 'minimalistic', 'aesthetic', 'creative', 'unique', 'awesome', 'amazing',
     'world-class', 'top-notch', 'high-end', 'polished', 'slick', 'vibrant', 'funky', 'user-friendly',
-    'easy to use', 'impressive', 'classic', 'bold',
+    'easy to use', 'impressive', 'classic', 'bold', 'memorable', 'iconic', 'timeless', 'royal', 'rich look',
+    'premium look', 'make it pop',
   ]),
   speed: phrases([
     'quickly', 'asap', 'a.s.a.p', 'as soon as possible', 'soon', 'soonest', 'urgent', 'urgently',
@@ -154,6 +197,9 @@ const VAGUE: Record<Exclude<VagueKind, 'compare'>, RegExp> = {
     'state of the art', 'feature-rich', 'comprehensive', 'as required', 'as needed', 'as per requirement',
     'as per requirements', 'as discussed', 'as usual', 'same as before', 'like last time', 'generic',
     'lightweight', 'medium', 'mid-size', 'high-quality', 'good quality', 'best quality', 'top quality',
+    // a mobile app, a logo: words that name no screen, no file and no style
+    'all formats', 'all the formats', 'all file formats', 'every format', 'usual formats', 'standard formats',
+    'all sizes', 'all screens', 'all the screens', 'usual screens', 'basic screens', 'smooth', 'seamless',
   ]),
   /** "all the features" names no feature at all: it leaves the feature list open. */
   featureset: phrases([
@@ -172,7 +218,7 @@ const COST_IS = /(?<![\p{L}\p{N}])(?:budget|money)\s+is\s+(?:(?:very|quite|reall
 const SPEED_FAST = /(?<![\p{L}\p{N}])(?:fast|faster)(?!\s+(?:loading|load|website|site|performance|pages?|speed|and\s+responsive)\b)(?![\p{L}\p{N}-])/giu;
 
 const BRANDS =
-  'amazon|flipkart|myntra|zomato|swiggy|apple|nike|airbnb|uber|instagram|facebook|youtube|netflix|shopify|meesho|nykaa|zara|ikea|tesla|google|linkedin|pinterest|spotify|ola|paytm|canva';
+  'amazon|flipkart|myntra|zomato|swiggy|apple|nike|airbnb|uber|instagram|facebook|youtube|netflix|shopify|meesho|nykaa|zara|ikea|tesla|google|linkedin|pinterest|spotify|ola|paytm|canva|whatsapp|zepto|blinkit|phonepe|gpay|rapido|dunzo|urban company|bookmyshow|starbucks|adidas|amul|tanishq';
 /** "like Amazon", "similar to nike.com". Not "we would like Home and About" (there "like" is a verb). */
 const NOT_A_VERB = "(?<!(?<![\\p{L}\\p{N}])(?:would|we|i|you|they|also|really)\\s)(?<!'d\\s)";
 const COMPARE_NAMED = new RegExp(
@@ -195,7 +241,46 @@ const OPEN_LIST = phrases([
   'and whatever',
 ]);
 
-export const findOpenList = (c: string, span: Span): WordHit[] => scan(OPEN_LIST, c, span);
+const OPEN_LIST_HI = phrases([
+  'wagairah', 'wagaira', 'wagera', 'vagera', 'vagairah', 'vagaira', 'waghera', 'ityadi', 'aur bhi kuch', 'aur bhi',
+  'aur kuch', 'aur sab', 'aur jo bhi',
+]);
+
+export const findOpenList = (c: string, span: Span): WordHit[] =>
+  hinglishOn() ? [...scan(OPEN_LIST, c, span), ...scan(OPEN_LIST_HI, c, span)].sort((a, b) => a.start - b.start) : scan(OPEN_LIST, c, span);
+
+/* Hinglish vague words, by the same kinds as the English lists. */
+const VAGUE_HI: Record<Exclude<VagueKind, 'compare'>, RegExp> = {
+  speed: phrases([
+    'jaldi', 'jaldi se', 'jaldi se jaldi', 'jald se jald', 'jald', 'turant', 'fatafat', 'phatafat', 'jitni jaldi ho sake',
+    'jitna jaldi ho sake', 'abhi ke abhi', 'abhi chahiye', 'time kam hai', 'urgent hai',
+  ]),
+  cost: phrases([
+    'sasta', 'sasti', 'saste me', 'saste mein', 'kam paise', 'kam paiso me', 'kam budget', 'budget kam hai', 'budget tight hai',
+    'zyada budget nahi', 'jyada budget nahi', 'zyada mehenga nahi', 'mehenga nahi', 'mehnga nahi', 'reasonable rate',
+    'theek thaak rate', 'thik thak rate', 'kam me', 'kam mein', 'paise zyada nahi', 'zyada paise nahi', 'jyada paise nahi',
+  ]),
+  style: phrases([
+    'accha sa', 'acha sa', 'achha sa', 'acchi si', 'achi si', 'achhi si', 'accha', 'acha', 'achha', 'acchi', 'achi', 'achhi',
+    'badhiya', 'badiya', 'mast', 'ekdum mast', 'zabardast', 'jabardast', 'sundar', 'khubsurat', 'khoobsurat', 'dhang ka',
+    'dhang ki', 'simple sa', 'simple si', 'classy sa', 'classy si', 'professional sa', 'professional si', 'modern sa',
+    'modern si', 'premium sa', 'premium si', 'hatke', 'hat ke', 'kuch alag', 'kuch hatke', 'alag sa', 'unique sa',
+    'attractive sa', 'attractive si',
+  ]),
+  amount: phrases(['thoda', 'thodi', 'thode', 'thoda sa', 'thode se', 'kuch', 'kaafi', 'kafi', 'bahut saare', 'bahut sare', 'bohot saare', 'bohot sare', 'zyada', 'jyada', 'kai', 'kayi']),
+  scope: phrases([
+    'sab kuch', 'sabkuch', 'har cheez', 'har chiz', 'jo bhi chahiye', 'jo bhi lage', 'normal wala', 'normal wali', 'basic wala',
+    'basic wali', 'standard wala', 'standard wali', 'jaisa hota hai', 'jo normally hota hai', 'sab pages', 'saare pages',
+    'sare pages', 'poora kaam', 'pura kaam', 'sab formats', 'sab format', 'saare formats', 'sare formats', 'sabhi formats',
+    'har format', 'sab sizes', 'saare sizes', 'sab jagah', 'har jagah',
+  ]),
+  featureset: phrases([
+    'saare features', 'sare features', 'sab features', 'sabhi features', 'zaruri features', 'zaroori features', 'jaruri features',
+    'jo features hote hain', 'normal features',
+  ]),
+};
+/** "Zomato jaisa", "Amazon ki tarah": like something else, without saying which parts of it. */
+const COMPARE_HI = /(?<![\p{L}\p{N}])[\p{L}][\p{L}\p{N}.]*\s+(?:jaisa|jaisi|jaise|jesa|jesi|ki\s+tarah|ke\s+jaisa|ke\s+jaisi)(?![\p{L}\p{N}])/giu;
 
 /** Every vague word in a span, longest match first, none counted twice. */
 export function findVague(c: string, span: Span): VagueHit[] {
@@ -215,6 +300,10 @@ export function findVague(c: string, span: Span): VagueHit[] {
   add(scan(VAGUE.scope, c, span), 'scope');
   add(scan(VAGUE.style, c, span), 'style');
   add(scan(VAGUE.amount, c, span), 'amount');
+  if (hinglishOn()) {
+    for (const kind of Object.keys(VAGUE_HI) as (keyof typeof VAGUE_HI)[]) add(scan(VAGUE_HI[kind], c, span), kind);
+    add(scan(COMPARE_HI, c, span), 'compare');
+  }
   // Keep the longest hit when two overlap ("not too expensive" beats nothing shorter inside it).
   all.sort((a, b) => b.end - b.start - (a.end - a.start) || a.start - b.start);
   const kept: VagueHit[] = [];
@@ -271,13 +360,46 @@ export function findApprox(c: string, clause: Span, item: Span): WordHit[] {
     const m = after.match(APPROX_TAIL);
     if (m) out.push({ start: item.end, end: item.end + m[0].length, word: m[1] });
   }
+  if (hinglishOn()) {
+    // "lagbhag 20k", "20k ke around", "20 hazaar ke aas paas", "5 se zyada"
+    for (const re of [APPROX_BEFORE_HI, APPROX_AFTER_HI]) {
+      for (const m of seg.matchAll(re)) {
+        const at = item.start + (m.index ?? 0);
+        out.push({ start: at, end: at + m[0].length, word: m[1] });
+      }
+    }
+    if (/^\s*(?:₹|rs\.?\s*|inr\s*)?\d/i.test(seg)) {
+      const m = c.slice(clause.start, item.start).match(APPROX_LEAD_HI);
+      if (m) out.push({ start: item.start - m[0].length, end: item.start, word: m[1] });
+    }
+    if (/\d/.test(seg)) {
+      const m = c.slice(item.end, clause.end).match(APPROX_TAIL_HI);
+      if (m) out.push({ start: item.end, end: item.end + m[0].length, word: m[1] });
+    }
+  }
   return out.map((h) => ({ ...h, word: h.word.replace(/\s+/g, ' ').trim() }));
 }
+
+const APPROX_WORDS_HI = '(?:lagbhag|lagbag|karib|kareeb|takriban|kam se kam|zyada se zyada|jyada se jyada)';
+const APPROX_SUFFIX_HI = '(ke\\s+(?:around|aas\\s?paas|aas\\s?pass|aaspaas|kareeb|karib|lagbhag)|se\\s+(?:zyada|jyada|kam|upar|niche|neeche))';
+const UNIT_HI = '(?:k|hazaar|hazar|hajar|hajaar|lakhs?|lacs?)?\\s*(?:rs\\.?|rupees?|rupaye|rupay|pages?|din|days?)?';
+const APPROX_BEFORE_HI = new RegExp(`(?<![\\p{L}\\p{N}])(${APPROX_WORDS_HI})\\s*${CURRENCY_OPT}${NUMBER_WORD}`, 'giu');
+const APPROX_AFTER_HI = new RegExp(`${NUMBER_WORD}\\s*${UNIT_HI}\\s*${APPROX_SUFFIX_HI}`, 'giu');
+const APPROX_LEAD_HI = new RegExp(`(${APPROX_WORDS_HI})\\s*${CURRENCY_OPT}$`, 'iu');
+const APPROX_TAIL_HI = new RegExp(`^\\s*${UNIT_HI}\\s*${APPROX_SUFFIX_HI}`, 'iu');
 
 const RANGE = /(?<![\p{L}\p{N}.])(?:₹|rs\.?\s*)?\d[\d,.]*\s*(?:k|thousand|lakhs?|lacs?)?\s*(?:-|to|or)\s*(?:₹|rs\.?\s*)?\d[\d,.]*\s*(?:k|thousand|lakhs?|lacs?|crores?)?(?![\p{L}\p{N}])/giu;
 
 /** "5-8 pages", "20 to 25k": two numbers where one is needed. */
-export const findRanges = (c: string, span: Span): WordHit[] => scan(RANGE, c, span);
+const NUM_HI = '(?:ek|do|teen|tin|char|chaar|paanch|panch|che|chhe|chheh|saat|aath|nau|das)';
+const MULT_HI = '(?:k|hazaar|hazar|hajar|hajaar|lakhs?|lacs?)?';
+/** Hinglish ranges: "do teen pages", "5 ya 6", "20 se 25 hazaar". */
+const RANGE_HI = new RegExp(
+  `(?<![\\p{L}\\p{N}])(?:${NUM_HI}\\s*(?:-|ya|se)?\\s*${NUM_HI}|\\d[\\d,.]*\\s*${MULT_HI}\\s*(?:ya|se)\\s*\\d[\\d,.]*\\s*${MULT_HI})(?![\\p{L}\\p{N}])`,
+  'giu',
+);
+export const findRanges = (c: string, span: Span): WordHit[] =>
+  hinglishOn() ? [...scan(RANGE, c, span), ...scan(RANGE_HI, c, span)].sort((a, b) => a.start - b.start) : scan(RANGE, c, span);
 
 /* ------------------------------------------------------------------ check 4: dates */
 
@@ -366,16 +488,38 @@ export function findRelativeDates(c: string, span: Span): WordHit[] {
   const dates = findAbsoluteDates(c, span);
   // A weekday right next to a real date ("Friday, 18 December") is not relative.
   const touching = (h: WordHit) => dates.some((d) => Math.abs(d.start - h.end) <= 3 || Math.abs(h.start - d.end) <= 3);
-  return scan(RELATIVE, c, span).filter((h) => !(new RegExp(`^${WEEKDAY}$`, 'i').test(h.word) && touching(h)));
+  const hits = hinglishOn() ? [...scan(RELATIVE, c, span), ...scan(RELATIVE_HI, c, span)].sort((a, b) => a.start - b.start) : scan(RELATIVE, c, span);
+  return hits.filter((h) => !(new RegExp(`^${WEEKDAY}$`, 'i').test(h.word) && touching(h)));
 }
 
+const COUNT_HI = '(?:\\d+|ek|do|teen|tin|char|chaar|paanch|panch|che|chhe|saat|aath|nau|das|pandrah|bees|tees|kuch|thode)';
+const UNIT_TIME_HI = '(?:din|dino|dinon|hafte|hafta|hafton|weeks?|mahine|mahina|mahino|months?|saal|sal|ghante)';
+const WEEKDAY_HI = '(?:somvar|somwar|mangalvar|mangalwar|budhvar|budhwar|guruvar|guruwar|shukravar|shukrawar|shanivar|shaniwar|ravivar|raviwar|itwar)';
+/** Hinglish dates that depend on when the message was sent: "kal tak", "agle hafte", "10 din me", "Diwali se pehle". */
+const RELATIVE_HI = new RegExp(
+  '(?<![\\p{L}\\p{N}])(?:' +
+    [
+      'kal|parso|parson|narso|aaj',
+      `(?:agle|agli|aane\\s+wale|aane\\s+wali|is|iss|isi|pichle)\\s+(?:${UNIT_TIME_HI}|${WEEKDAY}|${WEEKDAY_HI})`,
+      `${COUNT_HI}\\s+${UNIT_TIME_HI}\\s+(?:me|mein|main|ke\\s+andar|ke\\s+bheetar|baad|ke\\s+baad|tak)`,
+      '(?:mahine|month|hafte|week|saal|year)\\s+ke\\s+(?:end|ant|aakhir|shuru|beech)(?:\\s+(?:tak|me|mein|main))?',
+      'month\\s+end\\s+tak',
+      `${EVENT}\\s+(?:se\\s+pehle|se\\s+pahle|tak|ke\\s+baad|ke\\s+time|pe|par)`,
+      WEEKDAY_HI,
+    ].join('|') +
+    ')(?![\\p{L}\\p{N}])',
+  'giu',
+);
+const DURATION_HI = new RegExp(`(?<![\\p{L}\\p{N}])${COUNT_HI}\\s+${UNIT_TIME_HI}(?![\\p{L}\\p{N}])`, 'giu');
+
 /** "two weeks", "10 days": a length of time, not a date. */
-export const findDurations = (c: string, span: Span): WordHit[] => scan(DURATION, c, span);
+export const findDurations = (c: string, span: Span): WordHit[] =>
+  hinglishOn() ? [...scan(DURATION, c, span), ...scan(DURATION_HI, c, span)].sort((a, b) => a.start - b.start) : scan(DURATION, c, span);
 
 /* ------------------------------------------------------------------ check 5: amounts and counts */
 
 const NUM = '\\d[\\d,]*(?:\\.\\d+)?';
-const MULT = '(?:k|thousand|lakhs?|lacs?|crores?|cr|million|mn)';
+const MULT = '(?:k|thousand|hazaar|hazar|hajar|hajaar|lakhs?|lacs?|crores?|cr|million|mn)';
 const CUR_PRE = '(?:₹|rs\\.?|inr|\\$|usd|€|eur|£|gbp)';
 const CUR_POST = '(?:₹|rs\\.?|inr|rupees?|bucks|usd|dollars?|\\$|euros?|pounds?|/-)';
 const AMOUNT = new RegExp(
@@ -383,7 +527,7 @@ const AMOUNT = new RegExp(
   'giu',
 );
 const MULTIPLIER: Record<string, number> = {
-  k: 1e3, thousand: 1e3, lakh: 1e5, lakhs: 1e5, lac: 1e5, lacs: 1e5, crore: 1e7, crores: 1e7, cr: 1e7,
+  k: 1e3, thousand: 1e3, hazaar: 1e3, hazar: 1e3, hajar: 1e3, hajaar: 1e3, lakh: 1e5, lakhs: 1e5, lac: 1e5, lacs: 1e5, crore: 1e7, crores: 1e7, cr: 1e7,
   million: 1e6, mn: 1e6,
 };
 
