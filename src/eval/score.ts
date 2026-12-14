@@ -2,10 +2,13 @@
  * Scoring for the test set. The same function scores a live AI run, a recorded run
  * and the keyword-only baseline, so the three numbers always mean the same thing.
  */
-import { analyze } from '../core/analyze';
+import { analyze, sanitisePointers } from '../core/analyze';
+import { detectKind } from '../core/catalog';
+import { clientWords } from '../core/chat';
 import { localPointers } from '../core/localPointer';
-import type { DecisionId, Pointer } from '../core/types';
-import { CASES, type CaseType, type EvalCase } from './cases';
+import { canon } from '../core/text';
+import type { ChecklistKind, DecisionId, Pointer } from '../core/types';
+import { CASES, type EvalCase } from './cases';
 
 /** What the AI returned for one request, kept so that anyone can re-score the run. */
 export interface RecordedCase {
@@ -30,7 +33,9 @@ export interface RecordedRun {
 
 export interface CaseScore {
   id: string;
-  type: CaseType;
+  type: EvalCase['type'];
+  /** The checklist the request was scored against. */
+  kind: ChecklistKind;
   /** Decisions the tool confirmed. */
   confirmed: DecisionId[];
   /** Confirmed by the tool, but not settled by the message. The number that matters most. */
@@ -42,6 +47,11 @@ export interface CaseScore {
   vagueMissed: string[];
   blocked: number;
   verdict: string;
+  /** A pasted chat: who the tool took to be the client, and whether that is who we labelled. */
+  client?: string;
+  clientRight?: boolean;
+  /** A pasted chat: labelled phrases of the other person that ended up inside a quote. Must be empty. */
+  quotedOther?: string[];
 }
 
 export interface Totals {
@@ -55,10 +65,34 @@ export interface Totals {
   blocked: number;
 }
 
-export function scoreCase(c: EvalCase, pointers: unknown, mode: 'ai' | 'rules' = 'ai'): CaseScore {
+/**
+ * How the checklist was picked on 7 December 2026, for the three requests of set 1 that are not websites:
+ * the general list of five, unless a pointer named a decision only the website list had.
+ */
+const WEBSITE_ONLY_THEN = ['pages', 'features', 'design', 'revisions', 'hosting'];
+const kindOnTheDay = (pointers: unknown): ChecklistKind =>
+  sanitisePointers(pointers).some((p) => WEBSITE_ONLY_THEN.includes(p.decision)) ? 'website' : 'general';
+
+export interface ScoreOptions {
+  /** Switch the Round 2 English-only guard back on, to show what it did to a Hinglish message. */
+  englishOnly?: boolean;
+}
+
+export function scoreCase(c: EvalCase, pointers: unknown, options: ScoreOptions = {}): CaseScore {
   // The baseline treats keyword pointers as if the AI had sent them, so the two columns compare like with like.
-  const a = analyze({ text: c.text, pointers, mode: 'ai' });
-  void mode;
+  const a = analyze({ text: c.text, pointers, mode: 'ai', kind: c.before ? kindOnTheDay(pointers) : c.kind, englishOnly: options.englishOnly });
+  const chat = a.parts[0].chat;
+  const inQuote = (phrase: string): boolean => {
+    let at = c.text.indexOf(phrase);
+    while (at >= 0) {
+      const end = at + phrase.length;
+      // Only where the OTHER person wrote it: the client may use the same words in a line of their own.
+      const theirs = a.outside.some((o) => o.start <= at && end <= o.end);
+      if (theirs && [...a.items, ...a.wording].some((i) => i.start < end && at < i.end)) return true;
+      at = c.text.indexOf(phrase, at + 1);
+    }
+    return false;
+  };
   const confirmed = a.decisions.filter((d) => d.status === 'confirmed').map((d) => d.id);
   const flagged = [...a.items, ...a.wording].filter((i) => i.label === 'unclear');
   const vagueMissed: string[] = [];
@@ -79,6 +113,9 @@ export function scoreCase(c: EvalCase, pointers: unknown, mode: 'ai' | 'rules' =
   return {
     id: c.id,
     type: c.type,
+    kind: a.kind,
+    ...(c.client !== undefined ? { client: chat?.client ?? '', clientRight: chat?.client === c.client } : {}),
+    ...(c.other ? { quotedOther: c.other.filter(inQuote) } : {}),
     confirmed,
     wrong: confirmed.filter((d) => !c.settled.includes(d)),
     heldBack: c.settled.filter((d) => !confirmed.includes(d)),
@@ -103,16 +140,23 @@ export function totals(scores: CaseScore[], settledOf: (id: string) => number): 
   };
 }
 
-const settledCount = (id: string): number => CASES.find((c) => c.id === id)?.settled.length ?? 0;
+const settledIn = (cases: EvalCase[]) => (id: string): number => cases.find((c) => c.id === id)?.settled.length ?? 0;
+
+/** The checklist the product would pick for a request: from the client's own words, as the checker does. */
+export const kindFor = (c: EvalCase): ChecklistKind => c.kind ?? detectKind(canon(clientWords(c.text)));
 
 /** Keyword pointers only: what the product can do with no AI at all. */
-export function scoreBaseline(cases: EvalCase[] = CASES): { scores: CaseScore[]; totals: Totals } {
-  const scores = cases.map((c) => scoreCase(c, localPointers(c.text)));
-  return { scores, totals: totals(scores, settledCount) };
+export function scoreBaseline(cases: EvalCase[] = CASES, options: ScoreOptions = {}): { scores: CaseScore[]; totals: Totals } {
+  const scores = cases.map((c) =>
+    // The first set is scored exactly as it always was. Newer requests go the way the checker sends them:
+    // only the client's own words, and the checklist those words pick.
+    scoreCase(c, cases === CASES ? localPointers(c.text, c.before ? 'website' : c.kind) : localPointers(clientWords(c.text), kindFor(c)), options),
+  );
+  return { scores, totals: totals(scores, settledIn(cases)) };
 }
 
 /** Re-score a recorded AI run with the engine as it is now. Requests the AI did not answer are left out. */
-export function scoreRun(run: RecordedRun, cases: EvalCase[] = CASES): { scores: CaseScore[]; totals: Totals; skipped: string[] } {
+export function scoreRun(run: RecordedRun, cases: EvalCase[] = CASES, options: ScoreOptions = {}): { scores: CaseScore[]; totals: Totals; skipped: string[] } {
   const scores: CaseScore[] = [];
   const skipped: string[] = [];
   for (const c of cases) {
@@ -121,9 +165,9 @@ export function scoreRun(run: RecordedRun, cases: EvalCase[] = CASES): { scores:
       skipped.push(c.id);
       continue;
     }
-    scores.push(scoreCase(c, rec.pointers));
+    scores.push(scoreCase(c, rec.pointers, options));
   }
-  return { scores, totals: totals(scores, settledCount), skipped };
+  return { scores, totals: totals(scores, settledIn(cases)), skipped };
 }
 
 export const pct = (part: number, whole: number): string => (whole === 0 ? 'n/a' : `${Math.round((part / whole) * 1000) / 10}%`);
