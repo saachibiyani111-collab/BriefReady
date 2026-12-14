@@ -82,7 +82,7 @@ export function normalise(text: string): Normalised {
   return { norm, map };
 }
 
-const isWordChar = (ch: string | undefined): boolean => ch !== undefined && /[\p{L}\p{N}]/u.test(ch);
+const isWordChar = (ch: string | undefined): boolean => ch !== undefined && /[\p{L}\p{N}\p{M}]/u.test(ch);
 
 /** A match may not start or end in the middle of a word ("log" must not match inside "blog"). */
 function wholeWords(s: string, a: number, b: number): boolean {
@@ -157,14 +157,14 @@ export function splitSentences(c: string): Span[] {
       const prev = p >= start ? c[p] : '';
       const next = j < c.length ? c[j] : '';
       // A single line break before a lower-case word is a wrapped line, not a new sentence.
-      const wrapped = newlines === 1 && /[a-z]/.test(next) && prev !== '' && !/[.!?:;]/.test(prev);
+      const wrapped = newlines === 1 && /[a-z]/.test(next) && prev !== '' && !/[.!?:;।॥]/.test(prev);
       if (!wrapped) push(i);
       i = j;
       continue;
     }
-    if (ch === '.' || ch === '!' || ch === '?') {
+    if (ch === '.' || ch === '!' || ch === '?' || ch === '।' || ch === '॥') {
       let j = i;
-      while (j < c.length && /[.!?]/.test(c[j])) j++;
+      while (j < c.length && /[.!?।॥]/.test(c[j])) j++;
       const run = j - i;
       while (j < c.length && /["')\]]/.test(c[j])) j++;
       const atEnd = j >= c.length;
@@ -199,9 +199,9 @@ export function splitSentences(c: string): Span[] {
 
 const CONNECTOR = /(?<![\p{L}\p{N}])(?:but|however|although|though|because|whereas)(?![\p{L}\p{N}])/giu;
 const LEADING_JOINER = /^[\s,;-]*(?:(?:but|however|although|though|because|whereas|and|or|also|then)[\s,]+)*/i;
-// Hinglish: "lekin" and "magar" are "but", "kyunki" is "because". ("par" is left out on purpose: it is also "on".)
-const CONNECTOR_HI = /(?<![\p{L}\p{N}])(?:but|however|although|though|because|whereas|lekin|magar|parantu|kyunki|kyuki|kyonki|warna|varna)(?![\p{L}\p{N}])/giu;
-const LEADING_JOINER_HI = /^[\s,;-]*(?:(?:but|however|although|though|because|whereas|and|or|also|then|lekin|magar|parantu|kyunki|kyuki|kyonki|warna|varna|aur|ya|phir|fir|toh|bas|haan|han|ji|acha|accha|achha|ok|okay)[\s,]+)*/i;
+// Hinglish & Devanagari: "lekin", "magar", "लेकिन", "पण" are "but"; "kyunki" is "because". ("par" is left out here because it is also "on".)
+const CONNECTOR_HI = /(?<![\p{L}\p{N}\p{M}])(?:but|however|although|though|because|whereas|lekin|magar|parantu|kyunki|kyuki|kyonki|warna|varna|लेकिन|मगर|परंतु|पण|कारण|क्योंकि)(?![\p{L}\p{N}\p{M}])/giu;
+const LEADING_JOINER_HI = /^[\s,;-]*(?:(?:but|however|although|though|because|whereas|and|or|also|then|lekin|magar|parantu|kyunki|kyuki|kyonki|warna|varna|aur|ya|phir|fir|toh|bas|haan|han|ji|acha|accha|achha|ok|okay|लेकिन|मगर|परंतु|पण|और|आणि|किंवा|या|तो|हां|हाँ|जी|अच्छा)(?![\p{L}\p{N}\p{M}])[\s,]+)*/iu;
 
 /**
  * Split one sentence into clauses. A clause ends at ";", at a spaced dash, or
@@ -263,12 +263,65 @@ export function splitSegments(c: string, clause: Span): Span[] {
   return out.length ? out : [{ ...clause }];
 }
 
+/**
+ * Split a clause for negation/removal scoping: at commas (via splitSegments) and at positive
+ * conjunction turns ("Skip the blog and add a Gallery page", "Blog nahi chahiye aur gallery chahiye"),
+ * while never splitting "Do not add a blog" or "Blog aur login nahi chahiye".
+ */
+export function splitNegationParts(c: string, clause: Span): Span[] {
+  const segs = splitSegments(c, clause);
+  const out: Span[] = [];
+  const ADD_RE = /(?<![\p{L}\p{N}\p{M}])(?:(?:and|also|aur|और|आणि)\s+)?(?=(?:add|include|keep|put|make|build|create|need|want|chahiye|chahie|chaiye|rakhna|rakho|dalna|dalo|lagana|lagao|पाहिजे|करा|ठेवा|जोडा)(?![\p{L}\p{N}\p{M}]))/giu;
+  const NOT_BEFORE_ADD = /(?:do\s+not|don't|dont|did\s+not|didn't|never|not|no|without|avoid|skip|to|nahi|nahin|nhi|mat|नाही|नहीं|नको|मत)\s*$/iu;
+  const POST_NEG_CONJ = /(?<![\p{L}\p{N}\p{M}])(?:nahi|nahin|nhi|nahee|mat|chahiye|chahie|chaiye|rakho|rakhna|karo|karna|dalo|dalna|hai|hain|नको|नाही|नहीं|पाहिजे|करा|ठेवा|skip|avoid|without|cancelled|dropped)\s+(?=(?:par|aur|ani|आणि|पण|पर|और)(?![\p{L}\p{N}\p{M}]))/giu;
+
+  for (const seg of segs) {
+    const text = c.slice(seg.start, seg.end);
+    const cuts: number[] = [];
+    for (const m of text.matchAll(ADD_RE)) {
+      const idx = m.index ?? 0;
+      if (idx === 0) continue;
+      // Only split at bare "add" or "and add..." when what precedes it is NOT a negation verb ("Do not add...").
+      const matchText = m[0];
+      const before = text.slice(0, idx);
+      if (matchText.trim().length > 0) {
+        // Starts with "and/also/aur ..." before the positive verb: split before "and/also/aur" unless preceded by "no/without".
+        if (!/(?:not|never|no|without|nahi|mat)\s*$/iu.test(before) && /[\p{L}\p{N}\p{M}]/u.test(before)) {
+          cuts.push(idx);
+        }
+      } else {
+        // Zero-width lookahead right before "add/include/..." (no "and/aur"): split if preceded by a word and NOT "Do not"/"don't"/etc.
+        if (/\s$/.test(before) && /[\p{L}\p{N}\p{M}]/u.test(before) && !NOT_BEFORE_ADD.test(before)) {
+          const afterWord = text.slice(idx).match(/^\S+/)?.[0] ?? '';
+          if (/^(?:add|include|keep|put|chahiye|rakho|पाहिजे)$/iu.test(afterWord)) cuts.push(idx);
+        }
+      }
+    }
+    for (const m of text.matchAll(POST_NEG_CONJ)) {
+      const idx = (m.index ?? 0) + m[0].length;
+      if (idx > 0 && idx < text.length) cuts.push(idx);
+    }
+    const sorted = [...new Set(cuts)].sort((a, b) => a - b);
+    let from = 0;
+    for (const cut of [...sorted, text.length]) {
+      if (cut <= from) continue;
+      if (/[\p{L}\p{N}\p{M}]/u.test(text.slice(from, cut))) {
+        out.push({ start: seg.start + from, end: seg.start + cut });
+        from = cut;
+      }
+    }
+    if (from < text.length && out.length) out[out.length - 1].end = seg.end;
+    else if (from === 0) out.push(seg);
+  }
+  return out.length ? out : [{ ...clause }];
+}
+
 export function stripJoiner(clause: string): string {
   return clause.replace(hinglish ? LEADING_JOINER_HI : LEADING_JOINER, '');
 }
 
 export function wordsOf(s: string): string[] {
-  return (s.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []).map((w) => w.replace(/^'+|'+$/g, '')).filter(Boolean);
+  return (s.toLowerCase().match(/[\p{L}\p{N}\p{M}']+/gu) ?? []).map((w) => w.replace(/^'+|'+$/g, '')).filter(Boolean);
 }
 
 export const overlaps = (a: Span, b: Span): boolean => a.start < b.end && b.start < a.end;

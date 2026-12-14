@@ -18,7 +18,7 @@ import type {
   Added, Analysis, Blocked, ChecklistKind, Counts, DecisionId, DecisionSlot, DecisionState, Heading,
   Item, Mode, Origin, Part, Pointer, Reason, ReplyInput, Span, Status, Summary, Turn, UserLink, Verdict,
 } from './types';
-import { canon, clip, contains, findQuote, hinglishOn, normalise, overlaps, setHinglish, splitClauses, splitSegments, splitSentences, stripJoiner, wordsOf } from './text';
+import { canon, clip, contains, findQuote, hinglishOn, normalise, overlaps, setHinglish, splitClauses, splitNegationParts, splitSegments, splitSentences, stripJoiner, wordsOf } from './text';
 import { blank, readChat } from './chat';
 import * as lex from './lexicon';
 import { findInjection, findPrivateSpans, languageGuard, maskText, type MaskSpan } from './guards';
@@ -59,7 +59,7 @@ const FILLER = new Set([
   'that', 'this', 'too', 'after', 'all', 'now', 'later', 'maybe', 'possible', 'should', 'would', 'could', 'can', 'will',
 ]);
 const contentWords = (quote: string): string[] =>
-  (quote.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 3 && !FILLER.has(w));
+  (quote.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? []).filter((w) => w.length >= 3 && !FILLER.has(w));
 
 /** Accept whatever came back from the AI and keep only well-formed three-slot pointers. */
 export function sanitisePointers(raw: unknown): Pointer[] {
@@ -123,16 +123,17 @@ export function pointsBack(c: string, span: Span): boolean {
   return words.length > 0 && words.length <= 6 && words.every((w) => ELLIPTICAL.has(w) || (hi && ELLIPTICAL_HI.has(w)));
 }
 
-/* Hinglish: "ye abhi nahi", "rehne do", "baad mein dekhte hain" point back in the same way. */
+/* Hinglish & Devanagari: "ye abhi nahi", "rehne do", "ते नंतर", "अजून नको" point back in the same way. */
 const REJECTS_HI: RegExp[] = [
-  /(?<![\p{L}])(?:ye|yeh|wo|woh|isko|usko|iski|uski|iska|uska|isse|usse)\s+(?:\w+\s+){0,2}?(?:nahi|nahin|nhi|mat)(?![\p{L}])/iu,
-  /(?<![\p{L}])(?:rehne\s+do|rehne\s+dijiye|rehne\s+dete\s+hain|chhod\s+do|chod\s+do|hata\s+do|hatao|nikal\s+do)(?![\p{L}])/iu,
+  /(?<![\p{L}\p{M}])(?:ye|yeh|wo|woh|isko|usko|iski|uski|iska|uska|isse|usse|हे|ते|त्याला)\s+(?:\S+\s+){0,2}?(?:nahi|nahin|nhi|mat|नाही|नहीं|नको|मत)(?![\p{L}\p{M}])/iu,
+  /(?<![\p{L}\p{M}])(?:rehne\s+do|rehne\s+dijiye|rehne\s+dete\s+hain|chhod\s+do|chod\s+do|hata\s+do|hatao|nikal\s+do|राहू\s+द्या|सोडा|नको\s+आहे)(?![\p{L}\p{M}])/iu,
 ];
 const ELLIPTICAL_HI = new Set([
   'nahi', 'nahin', 'nhi', 'abhi', 'baad', 'bad', 'mein', 'me', 'main', 'shayad', 'dekhte', 'dekhenge', 'hain', 'hai', 'pata',
   'zaruri', 'zaroori', 'jaruri', 'chahiye', 'mat', 'karo', 'karna', 'rehne', 'do', 'filhal', 'filhaal', 'phir', 'fir', 'kabhi',
   'ho', 'sake', 'to', 'toh', 'agar', 'lekin', 'magar', 'ye', 'yeh', 'wo', 'woh', 'isko', 'usko', 'iski', 'uski', 'zarurat',
   'zaroorat', 'jarurat', 'koi', 'bhi', 'pakka', 'ke', 'liye', 'ki', 'ka', 'haan', 'han', 'ji', 'theek', 'thik', 'accha', 'acha',
+  'नाही', 'नहीं', 'नको', 'अजून', 'अभी', 'नंतर', 'बाद', 'में', 'कदाचित', 'शायद', 'बघू', 'पाहू', 'पाहिजे', 'चाहिए', 'माहित', 'माहीत', 'पता', 'हो', 'आहे', 'है', 'हैं',
 ]);
 
 /** Inside one sentence, a clause that opens with a condition also points back. */
@@ -160,11 +161,11 @@ export function questionKind(c: string, sentence: Span): 'none' | 'request' | 'q
   return REQUEST.test(body) || (hi && REQUEST_HI.test(body)) ? 'request' : 'question';
 }
 
-/** Hinglish: a sentence that opens with "kya", "kitne", "kab" is a question even with no question mark. */
-const QUESTION_HI = /^(?:kya|kitna|kitne|kitni|kab|kaise|kaun|kaunsa|kahan|kis)(?![\p{L}])/iu;
+/** Hinglish & Devanagari: a sentence that opens with "kya", "kitne", "क्या", "काय" is a question even with no question mark. */
+const QUESTION_HI = /^(?:kya|kitna|kitne|kitni|kab|kaise|kaun|kaunsa|kahan|kis|क्या|कितना|कितने|कितनी|कब|कैसे|काय|किती|कधी)(?![\p{L}\p{M}])/iu;
 /** "kitna lagega", "kab tak ho jayega", "bana sakte ho": asking the freelancer for a price, a time or the job itself. */
 const REQUEST_HI =
-  /(?<![\p{L}])(?:kitna\s+(?:lagega|lagenge|charge|paisa|paise|kharcha|kharch|cost|time|din|hoga)|kitne\s+(?:paise|rupaye|rupay|din|me|mein|ka|ki|hazaar|hazar)|kitne\s+(?:din|time)|kya\s+(?:rate|charge|price|cost)|kab\s+tak\s+(?:ho|ban|mil|de|kar|ready)|(?:bana|banwa|kar|design\s+kar)\s+(?:sakte|sakti|doge|dogi|denge|dengi|paoge|paogi|do\s+ge)|ho\s+(?:jayega|jayegi|jaega|sakta\s+hai)\s*\??$|quotation|quote\s+(?:bhejo|bhej|do|de))(?![\p{L}])/iu;
+  /(?<![\p{L}\p{M}])(?:kitna\s+(?:lagega|lagenge|charge|paisa|paise|kharcha|kharch|cost|time|din|hoga)|kitne\s+(?:paise|rupaye|rupay|din|me|mein|ka|ki|hazaar|hazar)|kitne\s+(?:din|time)|kya\s+(?:rate|charge|price|cost)|kab\s+tak\s+(?:ho|ban|mil|de|kar|ready)|(?:bana|banwa|kar|design\s+kar)\s+(?:sakte|sakti|doge|dogi|denge|dengi|paoge|paogi|do\s+ge)|ho\s+(?:jayega|jayegi|jaega|sakta\s+hai)\s*\??$|quotation|quote\s+(?:bhejo|bhej|do|de)|कितना\s+(?:लगेगा|खर्च)|किती\s+(?:खर्च|वेळ|दिवस)|बनवून\s+देऊ\s+शकता)(?![\p{L}\p{M}])/iu;
 
 /* ------------------------------------------------------------------ the engine */
 
@@ -177,10 +178,10 @@ const LIMIT_CLAUSE =
 /** The other common way to rule something out: "online payment is not needed". */
 const LIMIT_TAIL = /(?<![\p{L}])(?:(?:is|are|was|were)\s+)?not\s+(?:needed|required|necessary|wanted)(?![\p{L}])/iu;
 
-/** Hinglish: the thing comes first and the "no" after it. "blog nahi chahiye", "payment mat rakho", "blog ki zarurat nahi". */
+/** Hinglish & Devanagari: the thing comes first and the "no" after it. "blog nahi chahiye", "ब्लॉग नको", "ब्लॉग नहीं चाहिए". */
 const LIMIT_TAIL_HI =
-  /(?<![\p{L}])(?:(?:nahi|nahin|nhi|nahee)\s+(?:chahiye|chahie|chaiye|chahiyeh|karna|karni|karne|rakhna|rakhni|rakho|dalna|dalni|dalo|banana|banani|lagana|lagani|hona|hoga|hogi|dena|lena|add\s+karna|include\s+karna)|mat\s+(?:karo|karna|rakho|rakhna|dalo|dalna|banao|banana|lagao|lagana|do|dena|jodo|jodna|add\s+karo|include\s+karo)|(?:ki|ka|ke)\s+(?:zaroorat|zarurat|jarurat|need)\s+(?:nahi|nahin|nhi)(?:\s+hai)?)(?![\p{L}])/iu;
-const LIMIT_CLAUSE_HI = /^(?:(?:aur|lekin|par|bas)\s+)*bina\s+/i;
+  /(?<![\p{L}\p{M}])(?:(?:nahi|nahin|nhi|nahee)\s+(?:chahiye|chahie|chaiye|chahiyeh|karna|karni|karne|rakhna|rakhni|rakho|dalna|dalni|dalo|banana|banani|lagana|lagani|hona|hoga|hogi|dena|lena|add\s+karna|include\s+karna)|mat\s+(?:karo|karna|rakho|rakhna|dalo|dalna|banao|banana|lagao|lagana|do|dena|jodo|jodna|add\s+karo|include\s+karo)|(?:ki|ka|ke)\s+(?:zaroorat|zarurat|jarurat|need)\s+(?:nahi|nahin|nhi)(?:\s+hai)?|(?:नहीं\s+(?:चाहिए|करना|रखना|डालना|लगाना|होगा)|मत\s+(?:करो|रखो|डालो)|(?:की|ची)\s+(?:जरूरत|गरज)\s+(?:नहीं|नाही)|(?:नाही\s+(?:पाहिजे|हवे|हवा|करायचे)|नको(?:य|\s+आहे)?)))(?![\p{L}\p{M}])/iu;
+const LIMIT_CLAUSE_HI = /^(?:(?:aur|lekin|par|bas|और|आणि|पण)\s+)*(?:bina|बिना|शिवाय)\s+/i;
 const isLimit = (body: string): boolean =>
   LIMIT_CLAUSE.test(body) || LIMIT_TAIL.test(body) || (hinglishOn() && (LIMIT_TAIL_HI.test(body) || LIMIT_CLAUSE_HI.test(body)));
 
@@ -273,13 +274,14 @@ function run(input: AnalyzeInput): Analysis {
   const isOutside = (span: Span): boolean => outside.some((o) => o.start < span.end && span.start < o.end);
   const own = blank(text, outside);
   const c = canon(own);
-  // The language is judged message by message: a reply in another script holds back the reply, not the whole brief.
+  // The language is decided message by message: a reply in another script holds back the reply, not the whole brief.
   const guards = parts.map((p) => languageGuard(c.slice(p.start, p.end), input.englishOnly));
   const unread = guards.findIndex((g) => !g.ok);
   const english = {
     ok: unread < 0,
     why: unread < 0 ? '' : parts.length > 1 ? `${cap(parts[unread].name)}: ${guards[unread].why.charAt(0).toLowerCase()}${guards[unread].why.slice(1)}` : guards[unread].why,
     hinglish: guards.some((g) => g.hinglish),
+    devanagari: guards.some((g) => Boolean(g.devanagari)),
     words: [...new Set(guards.flatMap((g) => (g.hinglish ? g.words : [])))],
   };
   setHinglish(english.hinglish);
@@ -403,11 +405,12 @@ function run(input: AnalyzeInput): Analysis {
 
   /* ---- a negation INSIDE the quote: a stated limit, or a negative statement ------- */
   for (const it of items) {
-    const neg = lex.findNegations(c, it);
+    const ceilings = lex.findBudgetCeilings(c, it);
+    const neg = lex.findNegations(c, it).filter((n) => !ceilings.some((ce) => contains(ce, n)));
     if (!neg.length) continue;
     const wordsBefore = wordsOf(c.slice(it.start, neg[0].start)).length;
     const listLike = it.decision === 'none' || it.decision === 'what' || it.decision === 'pages' || it.decision === 'features';
-    // (In Hinglish the "no" comes last, so the thing ruled out stands before it: "online payment nahi chahiye".)
+    // (In Hinglish/Devanagari the "no" comes last, so the thing ruled out stands before it: "online payment nahi chahiye".)
     if (listLike && (wordsBefore <= 2 || (hinglishOn() && wordsBefore <= 6 && LIMIT_TAIL_HI.test(c.slice(it.start, it.end))))) {
       // "Do not add a blog" is a limit the client set, not a feature to build.
       it.limit = true;
@@ -428,15 +431,17 @@ function run(input: AnalyzeInput): Analysis {
   const derived: Item[] = [];
   sentences.forEach((_, si) => {
     for (const cl of clauses[si] ?? []) {
-      const raw = c.slice(cl.start, cl.end);
-      const body = stripJoiner(raw);
-      // "but we don't want it now" points back at something else; it is not a limit on its own.
-      if (!isLimit(body) || pointsBack(c, cl)) continue;
-      const end = cl.start + raw.replace(/[\s.!?;:,]+$/, '').length;
-      const span = { start: cl.start + (raw.length - body.length), end };
-      if (items.some((x) => x.limit && overlaps(x, span))) continue;
-      const lim = make('none', 'constraints', span, 'rule', { limit: true });
-      if (lim) derived.push(lim);
+      for (const part of splitNegationParts(c, cl)) {
+        const raw = c.slice(part.start, part.end);
+        const body = stripJoiner(raw);
+        // "but we don't want it now" points back at something else; it is not a limit on its own.
+        if (!isLimit(body) || pointsBack(c, part)) continue;
+        const end = part.start + raw.replace(/[\s.!?;:,]+$/, '').length;
+        const span = { start: part.start + (raw.length - body.length), end };
+        if (items.some((x) => x.limit && overlaps(x, span))) continue;
+        const lim = make('none', 'constraints', span, 'rule', { limit: true });
+        if (lim) derived.push(lim);
+      }
     }
   });
   items.push(...derived);
@@ -635,21 +640,33 @@ function run(input: AnalyzeInput): Analysis {
     const next = sentences[sj + 1];
     if (next && turnAt(next.start) === it.turn && wordsOf(c.slice(next.start, next.end)).length <= 10 && pointsBack(c, next)) back.push(next);
 
-    // Check 2: a negation in the same clause but outside the quoted words.
-    // ("not" inside a hedge or cost phrase, as in "if it is not too costly", is that phrase's business.)
+    // Check 2: a negation in the same local segment (comma/conjunction-scoped) outside the quoted words.
+    // ("not" inside a hedge, cost phrase, or Hindi budget ceiling is that phrase's business.)
     const insidePhrase = (n: Span, cl: Span) =>
-      lex.findHedges(c, cl).some((h) => contains(h, n)) || vague.some((v) => contains(v, n));
+      lex.findHedges(c, cl).some((h) => contains(h, n)) ||
+      vague.some((v) => contains(v, n)) ||
+      lex.findBudgetCeilings(c, cl).some((ce) => contains(ce, n));
+    const POSITIVE_PRED = /(?<![\p{L}\p{N}\p{M}])(?:chahiye|chahie|chaiye|add|include|rakho|rakhna|karo|dalo|पाहिजे|हवे|हवा|करा|ठेवा)(?![\p{L}\p{N}\p{M}])/iu;
+    const TRAILING_NEG = /(?:^|\s)(?:we|i)?\s*(?:don't|do not|dont)\s+(?:want|need)\s*[.!?]*$/i;
     if (!it.limit) {
       for (const cl of own) {
-        const commaParts = hinglishOn() ? splitSegments(c, cl) : [];
+        const negParts = splitNegationParts(c, cl);
         for (const n of lex.findNegations(c, cl)) {
           if (contains(it, n) || insidePhrase(n, cl)) continue;
-          // A Hindi "nahi" rules out what stands before it, back to the start of the clause. It does not reach
-          // past the next comma: in "itna nahi, 20k tak hai" the 20k is not what is being refused.
-          if (commaParts.length > 1 && lex.comesAfter(n.word)) {
-            const at = commaParts.findIndex((part) => n.start >= part.start && n.start < part.end);
-            const first = commaParts.findIndex((part) => overlaps(part, it));
-            if (at >= 0 && first > at) continue;
+          if (negParts.length > 1) {
+            const at = negParts.findIndex((part) => n.start >= part.start && n.start < part.end);
+            const first = negParts.findIndex((part) => overlaps(part, it));
+            if (at >= 0 && first >= 0 && first !== at) {
+              if (lex.comesAfter(n.word)) {
+                if (first > at) continue;
+                const blockedByPositive = negParts.slice(first, at).some((p) => POSITIVE_PRED.test(c.slice(p.start, p.end)));
+                if (blockedByPositive) continue;
+              } else {
+                const segText = stripJoiner(c.slice(negParts[at].start, negParts[at].end));
+                const reachesBack = first === at - 1 && (pointsBack(c, negParts[at]) || TRAILING_NEG.test(segText));
+                if (!reachesBack) continue;
+              }
+            }
           }
           add({
             check: 2,
@@ -726,7 +743,7 @@ function run(input: AnalyzeInput): Analysis {
 
     // Check 3: approximate numbers.
     for (const a of lex.findApprox(c, scope, wide)) {
-      if (it.decision === 'budget' && CEILING.test(a.word)) continue;
+      if (it.decision === 'budget' && (CEILING.test(a.word) || lex.findBudgetCeilings(c, scope).some((ce) => overlaps(ce, a)))) continue;
       add({ check: 3, kind: 'approx', word: a.word, text: `"${a.word}" makes the number approximate.` });
     }
 
@@ -1080,6 +1097,7 @@ function run(input: AnalyzeInput): Analysis {
     turns,
     outside,
     hinglish: english.hinglish ? english.words : [],
+    devanagari: english.devanagari,
     masked,
     kind,
     mode,

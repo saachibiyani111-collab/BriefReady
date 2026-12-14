@@ -6,6 +6,7 @@
 import type { Analysis, ChecklistKind, DecisionState, Item, Question } from './types';
 import { HEADINGS, HEADING_NAMES, decisionName, infoFor } from './catalog';
 import { clip } from './text';
+import { trDecision, trQuestion, ui, type Lang } from '../i18n';
 
 /** The fixed last line of every brief. */
 export const FOOTER = 'Items marked To be confirmed are not yet included in the price or timeline.';
@@ -179,44 +180,158 @@ export interface MessageOptions {
   hints: boolean;
   /** Question text the user edited, by question id. */
   edits?: Record<string, string>;
+  /** Freelancer UI language for framing & standard questions (client quotes stay verbatim). */
+  lang?: Lang;
 }
 
 export function messageText(a: Analysis, opts: MessageOptions): string {
+  const lang = opts.lang ?? 'en';
   const wa = opts.style === 'whatsapp';
   const bold = (s: string) => (wa ? `*${s}*` : s);
   const bullet = wa ? '•' : '-';
   const understood = readBack(a);
   const lines: string[] = [];
   const replied = a.parts.length > 1;
-  const few = opts.questions.length === 1 ? 'One more question' : 'A few more questions';
-  if (!wa) lines.push(`Subject: ${replied ? few : 'A few questions'} before I send you a price`, '');
-  lines.push(wa ? `Hi! Thanks for your ${replied ? 'reply' : 'message'}.` : 'Hi,', '');
-  if (!wa) lines.push(`Thank you for your ${replied ? 'reply' : 'message'}.`);
+
+  if (lang === 'en') {
+    const few = opts.questions.length === 1 ? 'One more question' : 'A few more questions';
+    if (!wa) lines.push(`Subject: ${replied ? few : 'A few questions'} before I send you a price`, '');
+    lines.push(wa ? `Hi! Thanks for your ${replied ? 'reply' : 'message'}.` : 'Hi,', '');
+    if (!wa) lines.push(`Thank you for your ${replied ? 'reply' : 'message'}.`);
+    lines.push(
+      replied && opts.questions.length
+        ? `That settles most of it. ${opts.questions.length === 1 ? 'One thing is' : 'A few things are'} still open before I send a price.`
+        : 'Before I send a price, I want to be sure I have understood it correctly.',
+      '',
+    );
+    if (understood.length) {
+      lines.push(bold('What I have understood so far, in your words:'));
+      for (const u of understood) lines.push(`${bullet} ${u}`);
+    } else {
+      lines.push(bold('You wrote:'));
+      lines.push(`"${clip(a.text, 220)}"`);
+    }
+    lines.push('');
+    if (opts.questions.length) {
+      lines.push(bold('What I still need from you:'));
+      opts.questions.forEach((q, i) => {
+        const text = (opts.edits?.[q.id] ?? q.text).trim();
+        const label = q.decision !== 'none' ? trDecision(q.decision, a.kind, 'en').name : '';
+        const hintPart = opts.hints && q.hint ? ` (Answer: ${q.hint})` : '';
+        lines.push(wa ? `${i + 1}. ${label ? `${label} — ` : ''}${text}${hintPart}: ___` : `${i + 1}. ${text}${hintPart}`);
+      });
+      lines.push('', 'Once I have these, I will send you the price and the timeline.');
+    } else {
+      lines.push('I have what I need for now. I will send you the price and the timeline.');
+    }
+    if (!wa) lines.push('', 'Thanks,');
+    return lines.join('\n');
+  }
+
+  const isHi = lang === 'hi';
+  if (!wa) {
+    lines.push(
+      isHi ? 'Subject: कीमत भेजने से पहले कुछ ज़रूरी सवाल' : 'Subject: दर पाठवण्यापूर्वी काही महत्त्वाचे प्रश्न',
+      '',
+    );
+  }
   lines.push(
-    replied && opts.questions.length
-      ? `That settles most of it. ${opts.questions.length === 1 ? 'One thing is' : 'A few things are'} still open before I send a price.`
-      : 'Before I send a price, I want to be sure I have understood it correctly.',
+    isHi
+      ? replied
+        ? 'नमस्ते! आपके जवाब के लिए धन्यवाद।'
+        : 'नमस्ते! आपके संदेश के लिए धन्यवाद।'
+      : replied
+        ? 'नमस्कार! तुमच्या उत्तरासाठी धन्यवाद.'
+        : 'नमस्कार! तुमच्या संदेशासाठी धन्यवाद.',
+    '',
+  );
+  lines.push(
+    isHi
+      ? 'कीमत और समय-सीमा भेजने से पहले मैं सुनिश्चित करना चाहता हूँ कि मैंने आपकी बात सही समझी है।'
+      : 'दर आणि वेळ सांगण्यापूर्वी मला खात्री करायची आहे की मी तुमची गरज बरोबर समजलो आहे.',
     '',
   );
   if (understood.length) {
-    lines.push(bold('What I have understood so far, in your words:'));
+    lines.push(bold(isHi ? 'अब तक जो समझा गया है (आपके अपने शब्दों में):' : 'आतापर्यंत जे समजले आहे (तुमच्याच शब्दांत):'));
     for (const u of understood) lines.push(`${bullet} ${u}`);
   } else {
-    lines.push(bold('You wrote:'));
+    lines.push(bold(isHi ? 'आपने लिखा:' : 'तुम्ही लिहिले:'));
     lines.push(`"${clip(a.text, 220)}"`);
   }
   lines.push('');
   if (opts.questions.length) {
-    lines.push(bold('What I still need from you:'));
+    lines.push(bold(isHi ? 'मुझे आपसे ये बातें और जाननी हैं:' : 'मला तुमच्याकडून या गोष्टी जाणून घ्यायच्या आहेत:'));
     opts.questions.forEach((q, i) => {
-      const text = (opts.edits?.[q.id] ?? q.text).trim();
-      lines.push(`${i + 1}. ${text}${opts.hints && q.hint ? ` (Answer: ${q.hint})` : ''}`);
+      const translated = trQuestion(q, lang, a.kind);
+      const text = (opts.edits?.[q.id] ?? translated.text).trim();
+      const label = q.decision !== 'none' ? trDecision(q.decision, a.kind, lang).name : '';
+      const ansWord = isHi ? 'उत्तर' : 'उत्तर';
+      const hintPart = opts.hints && translated.hint ? ` (${ansWord}: ${translated.hint})` : '';
+      lines.push(wa ? `${i + 1}. ${label ? `${label} — ` : ''}${text}${hintPart}: ___` : `${i + 1}. ${text}${hintPart}`);
     });
-    lines.push('', 'Once I have these, I will send you the price and the timeline.');
+    lines.push(
+      '',
+      isHi ? 'ये जवाब मिलने के बाद मैं आपको कीमत और समय-सीमा भेज दूँगा।' : 'ही उत्तरे मिळाल्यावर मी तुम्हाला दर आणि अंतिम तारीख पाठवेन.',
+    );
   } else {
-    lines.push('I have what I need for now. I will send you the price and the timeline.');
+    lines.push(isHi ? 'अभी के लिए ज़रूरी जानकारी मिल गई है। मैं जल्द ही कीमत और समय-सीमा भेजता हूँ।' : 'सध्यासाठी आवश्यक माहिती मिळाली आहे. मी लवकरच दर आणि वेळ पाठवतो.');
   }
-  if (!wa) lines.push('', 'Thanks,');
+  if (!wa) lines.push('', isHi ? 'धन्यवाद,' : 'धन्यवाद,');
+  return lines.join('\n');
+}
+
+/**
+ * One-click Client Sign-Off message: lists all Confirmed decisions using ONLY verbatim client quotes,
+ * plus confirmed exclusions, ending with a clear lock-in prompt.
+ */
+export function signOffText(a: Analysis, lang: Lang = 'en'): string {
+  const s = ui(lang);
+  const confirmed = a.decisions.filter((d) => d.status === 'confirmed');
+  const limits = a.items.filter((i) => i.decision === 'none' && i.limit && i.label === 'confirmed' && !i.setAside);
+  const lines: string[] = [];
+
+  if (lang === 'hi') {
+    lines.push('*प्रोजेक्ट स्कोप कन्फ़र्मेशन (Client Sign-Off)*', '');
+    lines.push('आपके अपने शब्दों के अनुसार पक्का किया गया स्कोप:');
+  } else if (lang === 'mr') {
+    lines.push('*प्रोजेक्ट स्कोप निश्चिती (Client Sign-Off)*', '');
+    lines.push('तुमच्याच शब्दांनुसार निश्चित झालेला स्कोप:');
+  } else {
+    lines.push('*Project Scope Sign-Off*', '');
+    lines.push('Here is the confirmed scope in your own words:');
+  }
+
+  if (confirmed.length === 0) {
+    lines.push(
+      lang === 'hi'
+        ? '• अभी तक कोई निर्णय पक्का नहीं हुआ है।'
+        : lang === 'mr'
+          ? '• अद्याप एकही निर्णय निश्चित झालेला नाही.'
+          : '• No decisions are confirmed yet.',
+    );
+  } else {
+    for (const d of confirmed) {
+      const quotes = d.items
+        .filter((i) => i.label === 'confirmed' && !i.suggestion && !i.ruledOut && !i.answered && !i.setAside)
+        .map((i) => `"${clip(i.quote, 140)}"`);
+      const name = lang === 'en' ? decisionName(d.id, a.kind) : trDecision(d.id, a.kind, lang).name;
+      if (quotes.length) lines.push(`• *${name}:* ${quotes.join('; ')}`);
+    }
+  }
+
+  if (limits.length > 0) {
+    lines.push('', lang === 'hi' ? `*${s.mustNotInclude}:*` : lang === 'mr' ? `*${s.mustNotInclude}:*` : '*Excluded (as stated by you):*');
+    for (const l of limits) lines.push(`• "${clip(l.quote, 140)}"`);
+  }
+
+  lines.push('');
+  if (lang === 'hi') {
+    lines.push('काम शुरू करने से पहले इस स्कोप को लॉक करने के लिए कृपया "Confirmed" लिखकर जवाब दें।');
+  } else if (lang === 'mr') {
+    lines.push('काम सुरू करण्यापूर्वी हा स्कोप लॉक करण्यासाठी कृपया "Confirmed" असे उत्तर द्या.');
+  } else {
+    lines.push('Please reply "Confirmed" to lock this scope before we start.');
+  }
   return lines.join('\n');
 }
 

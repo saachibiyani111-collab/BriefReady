@@ -68,8 +68,8 @@ const LOGIN_LIKE = /log\s?in|sign\s?in|sign\s?up|user\s+accounts?/i;
 const DONE = new RegExp(`${W}(?:(?:done|finished|complete|completed)\\s+when\\s+[^.!?\\n]{3,80}|(?:consider|call)\\s+it\\s+(?:done|finished|complete)[^.!?\\n]{0,60})`, 'giu');
 const URL = /(?:https?:\/\/|www\.)[^\s,)]+|[\w-]+\.(?:com|in|org|net|io|co|shop|store)\b(?:\/[^\s,)]*)?/gi;
 const DESIGN_CUE = /(?<![\p{L}])(?:like|look|looks|design|style|similar|reference|references|inspiration|inspired|example)(?![\p{L}])/iu;
-const DEADLINE_CUE = /(?<![\p{L}])(?:by|before|deadline|launch|launched|live|ready|deliver|delivered|delivery|finish|finished|complete|completed|due|need it|want it)(?![\p{L}])/iu;
-const BUDGET_CUE = /(?<![\p{L}])(?:budget|spend|afford|pay|price|cost|quote)(?![\p{L}])/iu;
+const BUDGET_CUE = /(?<![\p{L}\p{M}])(?:budget|spend|afford|pay|price|cost|quote|rupaye|rupees?|paisa|paise|kharcha|kharch|बजेट|बजट|रुपये|किंमत|खर्च)(?![\p{L}\p{M}])/iu;
+const DEADLINE_CUE = /(?<![\p{L}\p{M}])(?:by|before|deadline|launch|launched|live|ready|deliver|delivered|delivery|finish|finished|complete|completed|due|need it|want it|डिलिव्हरी|लॉन्च|तयार|तारीख)(?![\p{L}\p{M}])/iu;
 
 /** Point at words by keyword. Every quote is sliced from the message, so check 1 always passes. */
 export function localPointers(text: string, forKind?: ChecklistKind): Pointer[] {
@@ -127,5 +127,42 @@ export function localPointers(text: string, forKind?: ChecklistKind): Pointer[] 
       }
     }
   }
+  // Inline fill-in-the-blank WhatsApp reply lines: "1. Pages — ...: 5 pages (Home, About)"
+  const LABEL_TO_ID: [RegExp, DecisionSlot][] = [
+    [/^(?:What is being made|What is included)/i, 'what'],
+    [/^Pages/i, 'pages'],
+    [/^(?:Screens and features|Features)/i, 'features'],
+    [/^Who provides (?:the )?(?:content|materials)/i, 'content'],
+    [/^Deadline/i, 'deadline'],
+    [/^Definition of done/i, 'done'],
+    [/^Budget/i, 'budget'],
+    [/^(?:Style and references|Design references)/i, 'design'],
+    [/^Revision/i, 'revisions'],
+    [/^Hosting and domain/i, 'hosting'],
+    [/^Platforms/i, 'platforms'],
+    [/^Sign-in and accounts/i, 'accounts'],
+    [/^App store publishing/i, 'publishing'],
+    [/^Changes and support/i, 'support'],
+    [/^Where it will be used/i, 'usage'],
+    [/^Number of concepts/i, 'concepts'],
+    [/^Ownership and rights/i, 'rights'],
+    [/^Name and tagline/i, 'nametext'],
+    [/^File formats/i, 'formats'],
+  ];
+  let offset = 0;
+  for (const line of c.split('\n')) {
+    const m = line.match(/^\s*\d+\.\s*([^—:\n]{3,40}?)\s*(?:—|:|-)\s*.*?(?::|—)\s*([^_\n][^\n]*)$/);
+    if (m) {
+      const label = m[1].trim();
+      const ans = m[2].trim();
+      const hit = LABEL_TO_ID.find(([re]) => re.test(label));
+      if (hit && ans && !/^_+$/.test(ans)) {
+        const at = line.lastIndexOf(m[2]);
+        if (at >= 0) add(hit[1], { start: offset + at, end: offset + at + m[2].length });
+      }
+    }
+    offset += line.length + 1;
+  }
+
   return out;
 }

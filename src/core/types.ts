@@ -244,8 +244,10 @@ export interface Analysis {
   turns: Turn[];
   /** Every stretch that is not the client's own words (chat headers, the other person's lines). Never quoted. */
   outside: Span[];
-  /** Hindi words in English letters were noticed, so the Hinglish word lists were used too. */
+  /** Hindi/Marathi words (in English letters or Devanagari) were noticed, so the Hindi/Marathi word lists were used too. */
   hinglish: string[];
+  /** True when Devanagari script (Hindi or Marathi) was noticed in the message. */
+  devanagari?: boolean;
   /** What was (or would be) sent to the AI: same length as `text`, private parts replaced. */
   masked: string;
   kind: ChecklistKind;

@@ -5,8 +5,11 @@
  * and the conversation with it. Nothing here decides anything. It only reports
  * which labels moved, and it quotes the reply words that moved them.
  */
-import type { Analysis, DecisionId, Item, Status } from './types';
+import type { Analysis, DecisionId, DecisionSlot, Item, Pointer, Status } from './types';
 import { decisionName } from './catalog';
+import { localPointers } from './localPointer';
+import { findNegations } from './lexicon';
+import { canon, findQuote, normalise, overlaps, splitClauses, splitNegationParts, splitSentences } from './text';
 
 export type ChangeKind = 'settled' | 'two-answers' | 'still-open' | 'reopened' | 'new-detail' | 'moved';
 
@@ -108,5 +111,146 @@ export function replyChanges(before: Analysis, after: Analysis, part: number): C
     changes,
     blocked: after.blocked.filter((b) => b.part === part).length,
     untouched,
+  };
+}
+
+/* ------------------------------------------------------------------ mid-project scope-creep check */
+
+export interface ScopeItem {
+  id: string;
+  decision: DecisionSlot;
+  quote: string;
+  start: number;
+  end: number;
+  status: 'new-scope' | 'in-scope';
+  previouslyRuledOut: boolean;
+  matchedOriginal?: string;
+}
+
+export interface ScopeCreepReport {
+  items: ScopeItem[];
+  newRequests: ScopeItem[];
+  inScope: ScopeItem[];
+}
+
+const SCOPE_DECISIONS = new Set<DecisionSlot>(['what', 'pages', 'features', 'platforms', 'accounts', 'formats', 'usage']);
+const SCOPE_STOP = new Set([
+  'the', 'a', 'an', 'and', 'or', 'also', 'please', 'can', 'you', 'we', 'i', 'need', 'want', 'add', 'include',
+  'make', 'build', 'create', 'new', 'one', 'page', 'pages', 'feature', 'features', 'section', 'with', 'for', 'to',
+  'chahiye', 'paise', 'karo', 'kardo', 'bhi', 'ek', 'aur', 'पाहिजे', 'जोडा',
+]);
+
+const stem = (w: string): string => (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
+const scopeWords = (s: string): string[] =>
+  (s.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? [])
+    .map(stem)
+    .filter((w) => w.length >= 2 && !SCOPE_STOP.has(w));
+
+/**
+ * Compare a mid-project client message against the original Confirmed brief.
+ * Every flagged item is sliced verbatim from `message` — never rewritten or invented.
+ */
+export function checkScopeCreep(original: Analysis, message: string, aiPointers?: Pointer[]): ScopeCreepReport {
+  const c = canon(message);
+  const hay = normalise(message);
+  const candidates: { decision: DecisionSlot; start: number; end: number; quote: string }[] = [];
+  const addCandidate = (decision: DecisionSlot, start: number, end: number) => {
+    while (start < end && /\s/.test(message[start])) start++;
+    while (end > start && /[\s.,;:!?]/.test(message[end - 1])) end--;
+    if (end <= start) return;
+    const quote = message.slice(start, end);
+    if (!scopeWords(quote).length) return;
+    const overlapping = candidates.filter((x) => overlaps(x, { start, end }));
+    if (overlapping.length) {
+      // Prefer the longer span when one strictly encompasses the other (e.g. "Gallery page" over "Gallery").
+      if (overlapping.every((x) => start <= x.start && x.end <= end && end - start > x.end - x.start)) {
+        for (const x of overlapping) candidates.splice(candidates.indexOf(x), 1);
+      } else {
+        return;
+      }
+    }
+    candidates.push({ decision, start, end, quote });
+  };
+
+  const ptrs = [...(aiPointers ?? []), ...localPointers(message, original.kind)];
+  for (const p of ptrs) {
+    if (!SCOPE_DECISIONS.has(p.decision)) continue;
+    for (const hit of findQuote(hay, p.quote)) {
+      addCandidate(p.decision, hit.start, hit.end);
+    }
+  }
+
+  // Also capture explicit "add X" / "also X" / "include X" requests in clauses when not covered by keywords.
+  const ADD_PHRASE = /(?:^|\b(?:please|also|can\s+you(?:\s+also)?|could\s+you(?:\s+also)?|we\s+(?:also\s+)?(?:need|want)|i\s+(?:also\s+)?(?:need|want)|add|include|ek)\s+)(?:(?:a|an|the)\s+)?([^.!?\n,;]+?)(?=$|[.!?\n,;]|(?:\s+(?:too|as\s+well|please|bhi)\b))/giu;
+  for (const s of splitSentences(c)) {
+    for (const cl of splitClauses(c, s)) {
+      for (const part of splitNegationParts(c, cl)) {
+        if (findNegations(c, part).length > 0) continue;
+        const seg = c.slice(part.start, part.end);
+        // Split comma/and-separated requested nouns inside an add/need phrase
+        for (const m of seg.matchAll(ADD_PHRASE)) {
+          const phrase = m[1];
+          if (!phrase || phrase.trim().length < 3) continue;
+          const base = part.start + (m.index ?? 0) + m[0].indexOf(phrase);
+          for (const piece of phrase.split(/\s*(?:,|&|\band\b|\baur\b|\bआणि\b)\s*/i)) {
+            const pTrim = piece.trim().replace(/^(?:a|an|the|new|some)\s+/i, '');
+            if (pTrim.length < 3) continue;
+            const at = seg.indexOf(pTrim, Math.max(0, base - part.start));
+            if (at >= 0) {
+              const spanStart = part.start + at;
+              const spanEnd = spanStart + pTrim.length;
+              if (!candidates.some((x) => overlaps(x, { start: spanStart, end: spanEnd }))) {
+                const dec: DecisionSlot = /\bpages?\b/i.test(pTrim) ? 'pages' : 'features';
+                addCandidate(dec, spanStart, spanEnd);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Also catch standalone named pages like "Gallery page" or "FAQ page" not covered yet.
+  for (const m of c.matchAll(/(?<![\p{L}\p{N}])([A-Za-z][\w-]*(?:\s+[A-Za-z][\w-]*)?\s+pages?)(?![\p{L}\p{N}])/giu)) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    if (findNegations(c, { start: Math.max(0, start - 20), end }).length === 0) {
+      addCandidate('pages', start, end);
+    }
+  }
+
+  const confirmedOriginal = original.items.filter(
+    (i) => i.label === 'confirmed' && !i.suggestion && !i.ruledOut && !i.answered && !i.setAside && SCOPE_DECISIONS.has(i.decision),
+  );
+  const ruledOutOriginal = original.items.filter((i) => i.ruledOut || (i.decision === 'none' && i.limit && !i.setAside));
+
+  const items: ScopeItem[] = candidates
+    .sort((a, b) => a.start - b.start)
+    .map((cand) => {
+      const cw = scopeWords(cand.quote);
+      const match = confirmedOriginal.find((orig) => {
+        const ow = new Set(scopeWords(orig.quote));
+        return cw.length > 0 && cw.every((w) => ow.has(w));
+      });
+      const ruled = ruledOutOriginal.some((orig) => {
+        const ow = new Set(scopeWords(orig.quote));
+        return cw.length > 0 && cw.every((w) => ow.has(w));
+      });
+      return {
+        id: `scope:${cand.start}:${cand.end}`,
+        decision: cand.decision,
+        quote: cand.quote,
+        start: cand.start,
+        end: cand.end,
+        status: match ? 'in-scope' : 'new-scope',
+        previouslyRuledOut: ruled && !match,
+        matchedOriginal: match?.quote,
+      };
+    });
+
+  return {
+    items,
+    newRequests: items.filter((i) => i.status === 'new-scope'),
+    inScope: items.filter((i) => i.status === 'in-scope'),
   };
 }
