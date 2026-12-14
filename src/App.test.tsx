@@ -81,7 +81,7 @@ describe('the screen', () => {
     fireEvent.click(within(what).getByRole('button', { name: /Remove the link/ }));
     expect(screen.getByText('Not ready: 6 things to settle before you give a price')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Check another request/ }));
-    expect(screen.getByText('Your recent checks')).toBeTruthy();
+    expect(screen.getByText('My Briefs')).toBeTruthy();
     expect(JSON.parse(window.localStorage.getItem('briefready.sessions.v1') ?? '[]')).toHaveLength(1);
   });
 
@@ -182,7 +182,7 @@ describe('the screen', () => {
       ),
     );
     render(<App />);
-    fireEvent.change(screen.getByLabelText(/The client.s message/), { target: { value: 'हमें एक website चाहिए जिसमें 5 pages हों' } });
+    fireEvent.change(screen.getByLabelText(/The client.s message/), { target: { value: 'எங்களுக்கு ஒரு website வேண்டும், 5 pages' } });
     fireEvent.click(screen.getByRole('button', { name: 'Check this request' }));
     await waitFor(() => screen.getByText(/Language guard\./));
     expect(screen.getByRole('group', { name: /^0 of 10 confirmed/ })).toBeTruthy();
@@ -624,5 +624,99 @@ describe('the screen', () => {
     render(<App />);
     expect(verdict()).toBe('Not ready: 1 thing to settle before you give a price');
     expect(screen.getByRole('region', { name: 'What the reply changed' })).toBeTruthy();
+  });
+
+  /* ------------------------------------------------------------------ Final Round Upgrades */
+
+  it('deduplicates multiple Confirmed quotes in the same sentence under 3 Features on the Bakery sample + reply', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Bakery message/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add the sample reply' }));
+    const features = screen.getByRole('region', { name: /^Features/ });
+    const quotes = [...features.querySelectorAll('blockquote')].map((b) => b.textContent ?? '');
+    const orderSentenceCount = quotes.filter((q) => q.includes('Yes, take online orders, with cash on delivery.')).length;
+    expect(orderSentenceCount).toBe(1);
+    const card = [...features.querySelectorAll('blockquote')].find((b) => b.textContent?.includes('Yes, take online orders, with cash on delivery.'))!;
+    expect([...card.querySelectorAll('strong')].map((s) => s.textContent)).toEqual(['take online orders', 'cash on delivery']);
+  });
+
+  it('supports local-first Sign Out, AuthGate, 1-Click Priya Demo, Sign-Up, ?demo=priya, and Hello greeting', () => {
+    render(<App />);
+    expect(screen.getByText('Hello, Priya')).toBeTruthy();
+    // Sign out via Profile Chip -> shows AuthGate
+    fireEvent.click(screen.getByRole('button', { name: /Priya/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+    expect(screen.getByRole('button', { name: 'Continue as Priya (1-Click Demo)' })).toBeTruthy();
+    // 1-Click Priya Demo enters immediately as Priya / Priya Studio
+    fireEvent.click(screen.getByRole('button', { name: 'Continue as Priya (1-Click Demo)' }));
+    expect(screen.getByText('Hello, Priya')).toBeTruthy();
+    expect(screen.getByText('Priya Studio')).toBeTruthy();
+    // Sign out and create a custom local profile
+    fireEvent.click(screen.getByRole('button', { name: /Priya/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+    fireEvent.change(screen.getByLabelText(/Your name/), { target: { value: 'Aarav' } });
+    fireEvent.change(screen.getByLabelText(/Studio/), { target: { value: 'PixelCraft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create profile & enter' }));
+    expect(screen.getByText('Hello, Aarav')).toBeTruthy();
+    expect(screen.getByText('PixelCraft')).toBeTruthy();
+    expect(JSON.parse(window.localStorage.getItem('briefready.user.v1') ?? '{}').name).toBe('Aarav');
+    // ?demo=priya URL parameter switches straight into Priya Demo
+    cleanup();
+    window.history.replaceState(null, '', '/?demo=priya');
+    render(<App />);
+    expect(screen.getByText('Hello, Priya')).toBeTruthy();
+  });
+
+  it('switches EN | हिंदी | मराठी while keeping client quotes verbatim, and toggles dark mode', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Bakery message/ }));
+    // Switch to Hindi
+    fireEvent.click(screen.getByRole('button', { name: 'हिंदी' }));
+    expect(screen.getByRole('heading', { level: 1, name: /तैयार नहीं:/ })).toBeTruthy();
+    // Client quote remains verbatim in English inside the WhatsApp box
+    const waBox = screen.getByLabelText(/Edit before copying|edit before copying/i) as HTMLTextAreaElement;
+    expect(waBox.value).toContain('"a website"');
+    expect(waBox.value).toContain('मुझे आपसे ये बातें और जाननी हैं');
+    // Switch to Marathi
+    fireEvent.click(screen.getByRole('button', { name: 'मराठी' }));
+    expect(screen.getByRole('heading', { level: 1, name: /तयार नाही:/ })).toBeTruthy();
+    expect(waBox.value).toContain('"a website"');
+    // Dark mode toggle sets data-theme="dark" and persists in localStorage
+    fireEvent.click(screen.getByRole('button', { name: 'डार्क' }));
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(window.localStorage.getItem('briefready.theme.v1')).toBe('dark');
+  });
+
+  it('provides Copy Sign-Off, Open in WhatsApp link, branded print header, My Briefs management, and Scope-Creep Check', async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Bakery message/ }));
+    // Branded print header includes Priya — Priya Studio
+    expect(screen.getByText(/Prepared by Priya — Priya Studio/)).toBeTruthy();
+    // Open in WhatsApp link encodes wa.me/?text=
+    const waLink = screen.getByRole('link', { name: 'Open in WhatsApp' });
+    expect(waLink.getAttribute('href')).toMatch(/^https:\/\/wa\.me\/\?text=/);
+    // Copy Sign-Off copies verbatim confirmed decisions + lock-in line
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Sign-Off' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    const copiedSignOff = writeText.mock.calls[0][0] as string;
+    expect(copiedSignOff).toContain('Please reply "Confirmed" to lock this scope before we start.');
+    // Mid-project Scope-Creep Check
+    fireEvent.click(screen.getByRole('button', { name: 'Check Scope Creep' }));
+    const scopeSection = screen.getByRole('region', { name: 'Mid-Project Scope-Creep Check' });
+    fireEvent.change(within(scopeSection).getByRole('textbox'), {
+      target: { value: 'Can you also add a Gallery page and WhatsApp chatbot?' },
+    });
+    fireEvent.click(within(scopeSection).getByRole('button', { name: 'Check Scope Creep' }));
+    expect(within(scopeSection).getAllByText('New Scope Request — Outside Original Brief').length).toBeGreaterThanOrEqual(2);
+    // Back to My Briefs: rename and update status
+    fireEvent.click(screen.getByRole('button', { name: 'Check another request' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rename brief' }));
+    fireEvent.change(screen.getByLabelText('Rename brief'), { target: { value: 'Pune Bakery Site' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByText('Pune Bakery Site')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Brief status'), { target: { value: 'Won' } });
+    expect(JSON.parse(window.localStorage.getItem('briefready.sessions.v1') ?? '[]')[0].status).toBe('Won');
   });
 });
