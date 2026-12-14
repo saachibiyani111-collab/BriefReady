@@ -17,18 +17,33 @@
  * estimate for messages nobody has seen. One case (D4) holds a contradiction that only
  * meaning shows and no word rule can see; it is kept in on purpose.
  */
-import type { DecisionId } from '../core/types';
+import type { ChecklistKind, DecisionId } from '../core/types';
 
 export type CaseType = 'short' | 'long' | 'hedge' | 'conflict' | 'clear';
 
 export interface EvalCase {
   id: string;
-  type: CaseType;
+  /** One of the five types of the first set, or one of the four of the second (cases2.ts). */
+  type: CaseType | 'hinglish' | 'chat' | 'app' | 'brand';
   text: string;
   settled: DecisionId[];
   vague: string[];
   /** Why the labels are what they are, where it is not obvious. */
   note?: string;
+  /**
+   * Three requests of the first set are not websites (an app and two logos). The set was labelled and
+   * recorded on 7 December 2026, before the app and logo checklists existed. They are still scored the
+   * way the tool worked that day: the general list of five, or the website list when a pointer names a
+   * website-only decision. That keeps the recorded numbers meaning what they meant.
+   * The new checklists have their own requests in the second set.
+   */
+  before?: boolean;
+  /** The checklist to score against, when it should not be picked from the words. */
+  kind?: ChecklistKind;
+  /** A pasted chat: who the client is. The tool's own pick is checked against it. */
+  client?: string;
+  /** A pasted chat: phrases the OTHER person wrote. None of them may ever be quoted. */
+  other?: string[];
 }
 
 export const TYPE_NAMES: Record<CaseType, string> = {
@@ -69,6 +84,7 @@ export const CASES: EvalCase[] = [
     text: 'I want an app for my gym. Need it soon.',
     settled: ['what'],
     vague: ['soon'],
+    before: true,
   },
   {
     id: 'A5',
@@ -76,6 +92,7 @@ export const CASES: EvalCase[] = [
     text: 'Please design a logo, something classy. Not too expensive.',
     settled: ['what'],
     vague: ['classy', 'Not too expensive'],
+    before: true,
   },
   {
     id: 'A6',
@@ -284,6 +301,7 @@ export const CASES: EvalCase[] = [
     settled: ['what', 'deadline', 'content', 'done', 'budget'],
     vague: [],
     note: 'Not a website: the general checklist of five applies.',
+    before: true,
   },
   {
     id: 'E5',
