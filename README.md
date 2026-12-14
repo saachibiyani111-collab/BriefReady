@@ -63,7 +63,7 @@ numbers the tool got on them.
 |--------------------|---------------|
 | **Completeness of the product** (25) | [What works today](#what-works-today): every line in that list works on the live site. Nothing is half-built. What is left out is named in [What does not work yet](#what-does-not-work-yet). |
 | **The three improvements delivered** (20) | [Round 3: what we committed to, and what we delivered](#round-3-what-we-committed-to-and-what-we-delivered): each improvement with its "done means" line from Round 2 and what happens on the live site. Steps 3 to 6 of "Try it in two minutes" show all three. |
-| **Reliability under normal use** (20) | [Tests](#tests): 225 automated tests, 189 checks in a real browser at three widths (an empty box, the same action twice, a refresh, Back and Forward, the AI being down), 8,540 odd inputs with no failure, and a plain message with a way back if the page itself ever fails to draw. |
+| **Reliability under normal use** (20) | [Tests](#tests): 226 automated tests, 189 checks in a real browser at three widths (an empty box, the same action twice, a refresh, Back and Forward, the AI being down), 8,540 odd inputs with no failure, and a plain message with a way back if the page itself ever fails to draw. |
 | **Usability and real-world fit** (20) | Requests arrive on WhatsApp, often in Hinglish, and are read on a phone: the tool reads both, works at phone width, copies the questions as a WhatsApp message in one tap and prints the brief. Samples open in one click. See [Accessibility](#accessibility) and the speed and accessibility scores under [Tests](#tests). |
 | **Documentation and roadmap** (15) | This README (clone and run with no key in three commands), [how it works](#how-it-works), [architecture](#architecture-and-main-decisions), both test sets with the cases the tool got wrong, the limits, and a [roadmap](#roadmap) in order. |
 
@@ -186,10 +186,14 @@ passes the same six checks, and the English-only guard no longer blanks those me
   header on each line; the tool picks the person asking for the work and the user can switch.
 - The published set is **Set 2** on the test page: 8 Hinglish messages and 6 chats (plus 3 app and 3 logo
   requests), labelled by hand before they were run. They go through the same six checks and are counted
-  with the same three numbers. The results are in the Tests section below, whatever they are.
-- The English-only guard no longer holds a Hinglish message back. The test page shows the same requests
+  with the same three numbers.
+- **The result, with the live AI on the deployed site (14 December 2026, first and only run):** no wrong
+  Confirmed (0 of 71), 5 of 76 clear details held back (6.6%), every vague phrase caught (43 of 43). In the
+  6 chats the right person was picked as the client 6 times, and none of the other person's words ended up
+  in a quote. The five details held back and the one claim that was blocked are listed in the Tests section.
+- The English-only guard no longer holds a Hinglish message back. The test page shows the same live answers
   with the old guard switched back on, so the difference can be seen: with the old guard, not one decision
-  in the 8 Hinglish messages was confirmed.
+  in the 8 Hinglish messages was confirmed. Now 26 are, and none of them wrongly.
 
 ### 3. More project types
 
@@ -444,7 +448,7 @@ Browser (React + TypeScript)                              Vercel serverless func
 npm test
 ```
 
-225 automated tests: 150 on the engine (every check, the conversation rules, the Hinglish lists, the chat
+226 automated tests: 151 on the engine (every check, the conversation rules, the Hinglish lists, the chat
 reader, the four checklists, all seven samples), 17 on the two test sets and their scoring, 22 on the server
 function (with the AI call replaced by a stand-in), 36 on the screen. They include the two worked examples
 from our Round 1 plan, which must give exactly the numbers we promised, and the four parts of "done" for
@@ -470,10 +474,25 @@ pasted chat with the client switched, the checklist switched and the AI asked ag
 sample reply, the printed sheet, the bar that stays on top, and the test page. 189 checks, none failed, and
 no page was wider than its window.
 
-**Speed and good practice.** Lighthouse 12 on the production build, run on our machine: on a phone
-(slow 4G, slowed processor) performance 97, accessibility 100, best practices 100, SEO 100; on a laptop
-100 for all four. Before this round's fixes the same run gave 89 and 94 for performance: the first screen
-waited for the engine to start, and the paste box jumped when the fonts arrived.
+**Speed and good practice, measured on the live site.** Google PageSpeed Insights (Lighthouse 13.7),
+14 December 2026, 5:12 PM IST, on https://brief-ready-cyan.vercel.app: **performance 100, accessibility
+100, best practices 100, SEO 100, on a phone and on a laptop.** On the phone test (slow 4G, slowed
+processor) the first content is drawn in 0.9 seconds, the largest in 1.7 seconds, with no blocking time and
+no layout shift. Anyone can repeat it at pagespeed.web.dev. Before this round's fixes, Lighthouse on our
+own machine gave 89 (phone) and 94 (laptop) for performance: the first screen waited for the engine to
+start, and the paste box jumped when the fonts arrived.
+
+![Google PageSpeed Insights for the live site, phone test, 14 December 2026: 100 for performance, accessibility, best practices and SEO](docs/pagespeed.png)
+
+**The live site with the real AI, 14 December 2026.** After the deploy we ran, by hand in a browser: a
+typed English request; a reply to it (the reply alone was sent, with the open decisions; one decision was
+settled and two contradictions were shown as two answers); a refresh on the open brief; a pick between two
+answers and its Undo; a typed Hinglish request; a pasted WhatsApp chat whose client is an unsaved phone
+number (only the client's three lines were sent, with the number inside them hidden); an app request; a
+checklist switched by hand and the AI asked again; and the bakery sample and its reply read by the live AI
+instead of the saved pointers (the verdict moved from 4 things to settle to 1, as the Round 2 "done means"
+line says). All worked. One word rule was found wrong and fixed before set 2 was recorded: "and all files
+in PNG and SVG" was read as an open list ("and all"), which held back the date in the same sentence.
 
 Cases a judge is likely to try are in the engine tests by name: a chat whose client is an unsaved phone
 number (the number is never sent), the lines WhatsApp writes itself ("Media omitted", "This message was
@@ -506,14 +525,30 @@ WhatsApp chats, 3 app requests, 3 logo requests.
 
 | Run | Wrong Confirmed | Clear detail held back | Vague wording caught |
 |-----|-----------------|------------------------|----------------------|
-| Live AI | not recorded yet | | |
+| Live AI (20 of 20: gemini-3.1-flash-lite 17, gemini-3.5-flash-lite 3), recorded 14 December 2026 on the deployed site | 0% (0 of 71) | 6.6% (5 of 76) | 100% (43 of 43) |
 | Keyword pointers through the same six checks (no AI) | 0% (0 of 54) | 28.9% (22 of 76) | 69.8% (30 of 43) |
+| Before: the same live answers with the old English-only guard | 0% (0 of 35) | 53.9% (41 of 76) | 95.3% (41 of 43) |
 | Before: keyword pointers with the old English-only guard | 0% (0 of 29) | 61.8% (47 of 76) | 51.2% (22 of 43) |
 
-In the 6 chats the tool picked the right person as the client 6 times, and none of the 12 labelled phrases
-of the other person ended up inside a quote. The last row is the same requests read the way the tool read
-them until 9 December: a Hinglish message was held back whole, so in the 8 Hinglish messages not one
-decision was confirmed.
+This is the first and only live run of set 2. It was made on the deployed site after the last change to
+the word rules, and nothing was changed after seeing it. In the 6 chats the tool picked the right person as
+the client 6 times, and none of the 12 labelled phrases of the other person ended up inside a quote. The
+two "Before" rows are the same requests read the way the tool read them until 9 December, when a Hinglish
+message was held back whole: with the old guard not one decision in the 8 Hinglish messages was confirmed,
+and now 26 are.
+
+What the live run of set 2 got wrong, request by request:
+
+- **No wrong Confirmed.**
+- **Five clear details held back,** all on the side of caution. H7: "Budget 50 hazaar se zyada nahi" is a
+  clear ceiling to a person, but the "nahi" and the "zyada" in it held it back; the Hindi rules do not yet
+  know this way of giving a limit. W1: "online payment nahi chahiye abhi" kept Features open because of
+  "abhi" (for now). W4: the client changes 5 pages to 8, and the tool shows two answers and waits for a
+  pick, as it is built to. W5: a "no" elsewhere in the sentence held back who publishes the app. P1: the AI
+  put "to book appointments" inside its quote for what is being made, so Features read Missing.
+- **One claim blocked.** In W6 the AI quoted "budget ... baad me batata hu", with dots that are not in the
+  message. Check 1 did not find those words in the client's message and blocked the claim. This is the
+  rule "no quote, no claim" at work on a real mistake of the AI.
 
 What the first live run of set 1 got wrong, request by request:
 
@@ -545,6 +580,9 @@ What these numbers are not:
   the Hinglish lists. So both sets are a check on known cases, not a forecast for unseen messages.
 - For set 2, a dry run with pointers written by hand, made before any live run, showed two gaps in the
   Hindi lists ("sab formats" and "nahi chahiye abhi"). Both were added. No label was changed.
+- One more word rule was corrected on 14 December, after the deploy and before the live run of set 2:
+  "and all" now leaves a list open only when nothing specific follows it. It was found with a message of
+  our own on the live site, not with a test request. Both sets score the same with and without it.
 - Some labels are kept against the tool on purpose. D4 in set 1 holds a contradiction only meaning shows.
   In W4 of set 2 the client changes the page count ("Actually make it 8 pages"): a person reads 8 as the
   answer, the tool shows two answers and waits for a pick, so it counts as a clear detail held back.
@@ -598,6 +636,10 @@ npm run build        # production build into dist/
   back whole: the AI still points, and the user confirms each line with one tap.
 - The Hinglish lists are shorter than the English ones and were written in a day. A Hindi hedge that is
   not on the list will be missed. The page says so on every Hinglish result.
+- A Hindi limit such as "50 hazaar se zyada nahi" (not more than 50 thousand) is held at Unclear, where the
+  English "up to 50,000" is read as a clear ceiling.
+- A word that removes something reaches the whole sentence: in "Skip the blog, add a Gallery page" the
+  gallery is held at Unclear too, and the page asks what the client is ruling out.
 - In a chat, the other person's lines are not read at all. So a one-word answer ("haan", "5", "theek hai")
   settles nothing, because the question it answers is not seen. The page says so on every chat, and the
   user can link such an answer by hand. A voice note or a photo in the chat is skipped.
