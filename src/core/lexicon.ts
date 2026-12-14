@@ -236,10 +236,17 @@ const COMPARE_PHRASE = phrases([
 
 /** Markers that a list was left open: "Home, About, Contact etc." */
 const OPEN_LIST = phrases([
-  'etc', 'and so on', 'and so forth', 'and more', 'and all', 'and stuff', 'and things like that',
+  'etc', 'and so on', 'and so forth', 'and more', 'and stuff', 'and things like that',
   'things like that', 'and others', 'and other things', 'among others', 'and the like', 'and such',
   'and whatever',
 ]);
+
+/**
+ * "and all" leaves a list open only when nothing specific follows it: "cards and all." or "and all that".
+ * In "by 20 December, and all files in PNG and SVG" the client says what "all" is, so nothing is left open.
+ */
+const AND_ALL =
+  /(?<![\p{L}\p{N}])and\s+all(?=\s*(?:$|[.,;:!?)\n])|\s+(?:that|this|those|these|of\s+(?:that|this|it|them)|the\s+(?:rest|others?|usual|same|basics?|normal|standard|regular)|others?|such|kinds?|sorts?|types?)(?![\p{L}\p{N}]))/giu;
 
 const OPEN_LIST_HI = phrases([
   'wagairah', 'wagaira', 'wagera', 'vagera', 'vagairah', 'vagaira', 'waghera', 'ityadi', 'aur bhi kuch', 'aur bhi',
@@ -247,7 +254,7 @@ const OPEN_LIST_HI = phrases([
 ]);
 
 export const findOpenList = (c: string, span: Span): WordHit[] =>
-  hinglishOn() ? [...scan(OPEN_LIST, c, span), ...scan(OPEN_LIST_HI, c, span)].sort((a, b) => a.start - b.start) : scan(OPEN_LIST, c, span);
+  [...scan(OPEN_LIST, c, span), ...scan(AND_ALL, c, span), ...(hinglishOn() ? scan(OPEN_LIST_HI, c, span) : [])].sort((a, b) => a.start - b.start);
 
 /* Hinglish vague words, by the same kinds as the English lists. */
 const VAGUE_HI: Record<Exclude<VagueKind, 'compare'>, RegExp> = {

@@ -420,6 +420,19 @@ describe('check 5: two answers to one decision', () => {
     expect(status(a, 'features')).toBe('unclear');
   });
 
+  it('"and all" leaves a list open only when nothing specific follows it', () => {
+    // Found on the live site: "and all files in PNG and SVG" was read as an open list, and held back the date beside it.
+    const a = run('I need a logo. Need it by 20 December 2026, and all files in PNG and SVG.', [p('what', 'a logo'), p('deadline', 'by 20 December 2026'), p('formats', 'PNG and SVG')], { kind: 'brand' });
+    expect(status(a, 'deadline')).toBe('confirmed');
+    expect(status(a, 'formats')).toBe('confirmed');
+    // At the end of a list it still means "and the rest".
+    const b = run('We need a website with a gallery, a contact form and all.', [p('features', 'a gallery, a contact form')]);
+    expect(status(b, 'features')).toBe('unclear');
+    expect(b.items.find((i) => i.decision === 'features')!.reasons.some((r) => r.kind === 'open-list')).toBe(true);
+    const c = run('Pages: Home, About, Contact and all that.', [p('pages', 'Home, About, Contact')]);
+    expect(status(c, 'pages')).toBe('unclear');
+  });
+
   it('a page count that does not match the pages named is a conflict', () => {
     const a = run('We need a 5 page website: Home, About, Menu, Gallery, Contact and Blog.', [p('pages', 'Home, About, Menu, Gallery, Contact and Blog')]);
     expect(status(a, 'pages')).toBe('unclear');
