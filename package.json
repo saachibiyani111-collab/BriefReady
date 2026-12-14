@@ -1,7 +1,7 @@
 {
   "name": "briefready",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "BriefReady: check a client's request before you give a price. No quote, no claim.",
   "scripts": {
     "dev": "vite",
@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "eval": "vite-node scripts/eval.ts"
+    "eval": "vite-node scripts/eval.ts",
+    "proof": "vite-node scripts/proof.ts",
+    "fuzz": "vite-node scripts/fuzz.ts"
   },
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^5.3.1",
